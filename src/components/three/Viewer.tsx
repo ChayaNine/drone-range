@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
+import { SafeCanvas } from './SafeCanvas'
 import { OrbitControls, ContactShadows, Environment, Lightformer } from '@react-three/drei'
 import type { DroneSpec } from '../../engine/types'
 import { DroneModel, useDroneGeometry, Z_UP_TO_Y_UP } from './DroneModel'
@@ -124,7 +125,7 @@ export function DroneViewer({ spec, height = 420, autoRotate = true, spin = 0, r
   const onScreen = useOnScreen(box)
   return (
     <div className="scene grid-bg" style={{ height }} ref={box}>
-      <Canvas shadows="percentage" dpr={[1, 2]} camera={{ fov: 32, position: [1, 0.6, 1] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
+      <SafeCanvas shadows="percentage" dpr={[1, 2]} camera={{ fov: 32, position: [1, 0.6, 1] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
         frameloop={onScreen ? 'always' : 'never'} onCreated={({ gl }) => tuneRenderer(gl)}>
         <Suspense fallback={null}>
           <StudioLights />
@@ -136,7 +137,7 @@ export function DroneViewer({ spec, height = 420, autoRotate = true, spin = 0, r
         </Suspense>
         {controls && <OrbitControls makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={0.8} minDistance={radius * 0.6} maxDistance={radius * 12} />}
         <Frame radius={radius} />
-      </Canvas>
+      </SafeCanvas>
     </div>
   )
 }

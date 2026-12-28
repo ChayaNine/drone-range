@@ -6,7 +6,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import * as THREE from 'three'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
+import { SafeCanvas } from '../components/three/SafeCanvas'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three/examples/jsm/controls/OrbitControls.js'
 import { tuneRenderer } from '../components/three/perf'
@@ -124,7 +125,7 @@ function FlightRun({ spec, envDef, missionDef, twist, dailyKey, wind }: { spec: 
   return (
     <div className="sim-root" ref={wrap}>
       <div className="sim-canvas" style={{ filter: snap.thermal ? 'grayscale(1) contrast(1.45) brightness(0.95)' : undefined }}>
-        <Canvas shadows={quality.shadows ? 'percentage' : false} dpr={[1, quality.dpr]} gl={{ antialias: true, powerPreference: 'high-performance' }}
+        <SafeCanvas shadows={quality.shadows ? 'percentage' : false} dpr={[1, quality.dpr]} gl={{ antialias: true, powerPreference: 'high-performance' }}
           camera={{ fov: 62, near: 0.05, far: 4200, position: [0, 3, 6] }} onCreated={({ gl }) => tuneRenderer(gl)}>
           <color attach="background" args={[hor]} />
           <fogExp2 attach="fog" args={[hor, fogDensity]} />
@@ -151,7 +152,7 @@ function FlightRun({ spec, envDef, missionDef, twist, dailyKey, wind }: { spec: 
           </Suspense>
           {cam === 'orbit' && <OrbitControls makeDefault enablePan={false} maxDistance={200} minDistance={Math.max(game.span * 1.5, 0.6)} />}
           <SimLoop game={game} input={input} cam={cam} paused={paused || help} audio={audio} hud={hudRefs} onSnap={setSnap} />
-        </Canvas>
+        </SafeCanvas>
       </div>
 
       <Hud s={snap} refs={hudRefs} game={game} mission={`${missionDef.name} · ${envDef.name}`} missionGlyph={missionDef.glyph} onPause={() => setPaused(true)}

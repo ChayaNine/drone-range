@@ -1,3 +1,4 @@
+import { webglAvailable } from '../lib/webgl'
 import { useEffect, useState } from 'react'
 import type { DroneSpec } from '../engine/types'
 import { renderDrone } from '../lib/thumbs'
@@ -7,6 +8,7 @@ import { systemById, weaponById } from '../engine/parts'
 export function Thumb({ spec, w = 360, h = 220, style }: { spec: DroneSpec; w?: number; h?: number; style?: React.CSSProperties }) {
   const [src, setSrc] = useState<string>('')
   useEffect(() => {
+    if (!webglAvailable()) return
     let alive = true
     const go = () => { if (alive) setSrc(renderDrone(spec, { w, h })) }
     const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
@@ -15,7 +17,7 @@ export function Thumb({ spec, w = 360, h = 220, style }: { spec: DroneSpec; w?: 
   }, [spec, w, h])
   return src
     ? <img src={src} alt={`${spec.name} render`} width={w} height={h} style={{ width: '100%', height: 'auto', display: 'block', ...style }} />
-    : <div style={{ aspectRatio: `${w} / ${h}`, display: 'grid', placeItems: 'center', ...style }}><span className="spinner" /></div>
+    : <div style={{ aspectRatio: `${w} / ${h}`, display: 'grid', placeItems: 'center', ...style }}>{webglAvailable() ? <span className="spinner" /> : <span className="tiny faint">3D unavailable</span>}</div>
 }
 
 /** The weapons and systems a drone carries, as small tags. */
