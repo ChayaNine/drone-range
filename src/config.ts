@@ -6,7 +6,9 @@ export const BRAND = {
   name: 'Drone Range',
   tagline: 'Fly it. Shoot it. Fork it.',
   /** Shown in the footer when set, e.g. 'https://github.com/you/drone-range'. */
-  repoUrl: '' as string,
+  repoUrl: 'https://github.com/ChayaNine/drone-range' as string,
+  /** The full drone designer this simulator came from. Linked in the header; set to '' to hide. */
+  designerUrl: 'https://dronesimulate.com' as string,
 } as const
 
 /** A drone carries at most this many weapons AND this many special systems. */

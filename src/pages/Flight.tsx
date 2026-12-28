@@ -23,7 +23,7 @@ import { EntityLayer, Effects, GroundShadow, LaserBeam, Lamps, LaunchPad, LidarC
 import { Hud, newHudRefs, snapshot, updateHudFrame, type HudRefs, type Snap } from '../sim/Hud'
 import { readJSON, writeJSON } from '../lib/storage'
 import { recordRun, type RunRecord } from '../lib/scores'
-import { STORAGE_PREFIX } from '../config'
+import { BRAND, STORAGE_PREFIX } from '../config'
 import { sfx } from '../lib/sound'
 import '../sim/hud.css'
 
@@ -186,7 +186,7 @@ function FlightRun({ spec, envDef, missionDef, twist, dailyKey, wind }: { spec: 
       )}
 
       {snap.over && game.result && (
-        <EndScreen result={game.result} after={after} mission={missionDef} env={envDef} 
+        <EndScreen result={game.result} after={after} mission={missionDef} env={envDef} droneName={spec.name} dailyKey={dailyKey}
           onRetry={restart} onExit={() => nav('/')} />
       )}
     </div>
@@ -295,10 +295,21 @@ const REASON: Record<RunResult['reason'], string> = {
   complete: 'Mission complete', time: 'Time', destroyed: 'Airframe destroyed', battery: 'Battery depleted', quit: 'Flight ended',
 }
 
-function EndScreen({ result, after, mission, env, onRetry, onExit }: {
-  result: RunResult; after: AfterRun | null; mission: MissionDef; env: EnvDef; onRetry: () => void; onExit: () => void
+/** A run as a few lines of text people can paste anywhere: the challenge, the stars, the score. */
+function scoreText(r: RunResult, mission: MissionDef, env: EnvDef, droneName: string, daily: string | null) {
+  const stars = '★'.repeat(r.stars) + '☆'.repeat(Math.max(0, 3 - r.stars))
+  return [`${BRAND.name}${daily ? ` daily ${daily.replace('daily-', '')}` : ''}`, `${mission.name} · ${env.name}`, `${stars} ${r.score.toLocaleString('en-US')} pts`, `Drone: ${droneName}`].join('\n')
+}
+
+function EndScreen({ result, after, mission, env, droneName, dailyKey, onRetry, onExit }: {
+  result: RunResult; after: AfterRun | null; mission: MissionDef; env: EnvDef; droneName: string; dailyKey: string | null; onRetry: () => void; onExit: () => void
 }) {
   const [shown, setShown] = useState(0)
+  const [copied, setCopied] = useState(false)
+  const share = async () => {
+    const url = /^https?:/.test(location.origin) ? `${location.origin}${location.pathname}` : ''
+    try { await navigator.clipboard.writeText(`${scoreText(result, mission, env, droneName, dailyKey)}${url ? `\n${url}` : ''}`); setCopied(true) } catch { setCopied(false) }
+  }
   useEffect(() => {
     if (!result.stars) return
     let i = 0
@@ -355,6 +366,7 @@ function EndScreen({ result, after, mission, env, onRetry, onExit }: {
         <div className="row" style={{ justifyContent: 'center', marginTop: 8 }}>
           <button className="btn primary lg" onClick={onRetry} autoFocus>Fly again</button>
           <button className="btn lg" onClick={onExit}>Change mission</button>
+          {mission.id !== 'free' && <button className="btn lg" onClick={() => void share()}>{copied ? 'Copied' : 'Copy score'}</button>}
         </div>
       </div>
     </div>

@@ -28,6 +28,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="brand-word">{first}{rest.length ? <small>{rest.join(' ')}</small> : <small>{BRAND.tagline}</small>}</span>
         </Link>
         <div className="topbar-right">
+          {BRAND.designerUrl && <a className="btn sm quiet hide-xs" href={BRAND.designerUrl} target="_blank" rel="noreferrer" title="Design drones visually, then fly them here">Design a drone ↗</a>}
           {BRAND.repoUrl && <a className="btn sm quiet hide-xs" href={BRAND.repoUrl} target="_blank" rel="noreferrer">Source on GitHub</a>}
           <button className="btn quiet icon sm" aria-label={muted ? 'Unmute sounds' : 'Mute sounds'} onClick={() => { setMuted(!muted); setM(!muted) }}><Icon name={muted ? 'mute' : 'sound'} size={16} /></button>
           <button className="btn quiet icon sm" aria-label={dark ? 'Light theme' : 'Dark theme'} onClick={toggle}><Icon name={dark ? 'sun' : 'moon'} size={16} /></button>
@@ -36,7 +37,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <main className="page">{children}</main>
       <footer className="site-foot">
         <span>Weapons and sensors are fictional game modules with abstract stats. Performance figures are model estimates, not manufacturer data. </span>
-        {BRAND.repoUrl && <a href={BRAND.repoUrl} target="_blank" rel="noreferrer">MIT licensed</a>}
+        {BRAND.repoUrl && <a href={BRAND.repoUrl} target="_blank" rel="noreferrer">AGPL v3 · source code</a>}
       </footer>
     </div>
   )

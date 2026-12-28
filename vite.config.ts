@@ -12,6 +12,20 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     chunkSizeWarningLimit: 2500,
     outDir: mode === 'single' ? 'dist-single' : 'dist',
+    rollupOptions: mode === 'single' ? undefined : {
+      output: {
+        // Libraries change far less often than the game: separate files stay cached across deploys.
+        manualChunks(id: string) {
+          // Tiny helpers used everywhere must not land inside a big library chunk, or every page
+          // that lazy-loads anything downloads that whole library.
+          if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers')) return 'react'
+          if (id.includes('/node_modules/three/build/')) return 'three'
+          if (id.includes('/node_modules/@react-three/')) return 'r3f'
+          if (/\/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler|zustand|use-sync-external-store)\//.test(id)) return 'react'
+          return undefined
+        },
+      },
+    },
   },
   test: {
     environment: 'node',

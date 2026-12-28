@@ -5,7 +5,7 @@ Thanks for wanting to make this better. The easiest way to help is to **add a dr
 ## Set up
 
 ```bash
-git clone https://github.com/YOUR-USER/drone-range.git
+git clone https://github.com/ChayaNine/drone-range.git
 cd drone-range
 npm install      # Node 20 or newer
 npm run dev      # http://localhost:5173
@@ -53,4 +53,4 @@ Use the "Bug report" template. The most useful report has: what you did, what yo
 
 People here are at every level, from first-time contributors to people who have written flight controllers. Assume good faith, explain your reasoning, and keep reviews about the code.
 
-By contributing you agree that your work is released under the [MIT license](LICENSE).
+By contributing you agree that your work is released under the [GNU AGPL v3 license](LICENSE).

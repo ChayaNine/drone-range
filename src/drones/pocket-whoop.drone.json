@@ -1,0 +1,22 @@
+{
+  "format": "drone-range/recipe/1",
+  "name": "Pocket Whoop",
+  "layout": "quad_x",
+  "length": 0.15,
+  "body": {
+    "shape": "stack",
+    "guards": "ducts",
+    "gear": "none",
+    "camera": "fpv",
+    "leds": true
+  },
+  "livery": {
+    "primary": "#20252b",
+    "secondary": "#202326",
+    "accent": "#00d0ff",
+    "finish": "satin",
+    "pattern": "solid",
+    "props": "clear"
+  },
+  "notes": "A ducted micro: the ducts add thrust and soak up bumps, so it shrugs off the city's walls."
+}

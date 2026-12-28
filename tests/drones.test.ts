@@ -62,6 +62,35 @@ describe('recipes', () => {
   })
 })
 
+describe('body, arm, guard, camera and paint options', () => {
+  it('a recipe can use every new option and still fly', () => {
+    const { spec, warnings } = loadDrone({ name: 'Whoop', layout: 'quad_x', length: 0.16, body: { shape: 'stack', arms: 'plate', guards: 'ducts', gear: 'none', camera: 'fpv', leds: true }, livery: { finish: 'chrome', pattern: 'carbon', props: 'clear' } })
+    expect(warnings).toEqual([])
+    expect(spec.body.guards).toBe('ducts')
+    expect(computePerformance(spec).flightReady).toBe(true)
+  })
+
+  it('ducts add thrust and mass; floats add drag', () => {
+    const base = loadDrone({ name: 'A', layout: 'quad_x', length: 0.5 }).spec
+    const ducted = { ...base, body: { ...base.body, guards: 'ducts' as const } }
+    const a = computePerformance(base), d = computePerformance(ducted)
+    expect(d.thrust.totalN).toBeGreaterThan(a.thrust.totalN * 1.08)
+    expect(d.massKg).toBeGreaterThan(a.massKg)
+    const floats = computePerformance({ ...base, body: { ...base.body, gear: 'floats' } })
+    expect(floats.speed.max).toBeLessThan(a.speed.max)
+  })
+
+  it('names the field and the choices when an option is wrong', () => {
+    expect(problems({ name: 'X', layout: 'quad_x', length: 0.5, body: { arms: 'noodle' } }).join(' ')).toMatch(/body\.arms "noodle" must be one of: round, square, plate, folding/)
+    expect(problems({ name: 'X', layout: 'quad_x', length: 0.5, livery: { pattern: 'paisley' } }).join(' ')).toMatch(/livery\.pattern "paisley"/)
+    expect(problems({ name: 'X', layout: 'quad_x', length: 0.5, body: { antennas: 900 } }).join(' ')).toMatch(/antennas must be a number from 0 to 4/)
+  })
+
+  it('the two new airframes load from a recipe', () => {
+    for (const layout of ['deadcat', 'x12']) expect(computePerformance(loadDrone({ name: layout, layout, length: layout === 'x12' ? 1.6 : 0.3 }).spec).flightReady, layout).toBe(true)
+  })
+})
+
 describe('full specs', () => {
   const spec = newDesign('quad_x', 0.6, 0.6, 'Roundtrip')
 

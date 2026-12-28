@@ -91,7 +91,7 @@ export function defaultSpec(layout: LayoutId, L: number, W: number, name = 'New 
     heightLocked: false,
     ratios,
     body: {
-      shape: wing ? 'tube' : kind === 'heli' ? 'pod' : 'capsule',
+      shape: wing ? 'tube' : kind === 'heli' ? 'pod' : 'shell',
       gear: wing ? 'none' : kind === 'heli' ? 'rails' : 'skids',
       tail: wing ? 'conventional' : 'none',
       thrust: 'nose',

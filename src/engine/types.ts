@@ -6,6 +6,7 @@
 export type LayoutId =
   | 'quad_x' | 'quad_plus' | 'quad_h' | 'tri_y' | 'hexa_x' | 'hexa_plus'
   | 'octo_x' | 'octo_plus' | 'y6' | 'x8' | 'vtol_quadplane' | 'fixed_wing' | 'heli'
+  | 'deadcat' | 'x12'
 
 export type LayoutKind = 'ring' | 'wing_ring' | 'wing' | 'heli'
 
@@ -15,8 +16,14 @@ export type Provenance =
 
 export interface Envelope { length: number; width: number; height: number }
 
-export type BodyShape = 'capsule' | 'box' | 'pod' | 'tube' | 'wedge'
-export type GearStyle = 'skids' | 'legs' | 'rails' | 'none'
+export type BodyShape = 'capsule' | 'box' | 'pod' | 'tube' | 'wedge' | 'shell' | 'blade' | 'hex' | 'stack'
+export type GearStyle = 'skids' | 'legs' | 'rails' | 'none' | 'floats' | 'tripod'
+/** How the arms are built. Round and square tubes, flat carbon plates (FPV), or hinged folding arms. */
+export type ArmStyle = 'round' | 'square' | 'plate' | 'folding'
+/** Rotor protection: none, open hoop guards, or full ducts (cinewhoop). Ducts add static thrust. */
+export type GuardStyle = 'none' | 'guards' | 'ducts'
+/** What the camera is, when the drone carries one. */
+export type CameraStyle = 'gimbal' | 'fpv' | 'dual' | 'cinema'
 export type TailStyle = 'conventional' | 't_tail' | 'v_tail' | 'none'
 export type Mount = 'belly' | 'nose' | 'top' | 'tail' | 'left' | 'right'
 
@@ -43,8 +50,10 @@ export type FrameMaterial = 'polymer' | 'carbon' | 'aluminium' | 'ti_carbon'
 export type Chemistry = 'lipo' | 'liion' | 'solid' | 'hydrogen'
 export type AvionicsTier = 'hobby' | 'pro' | 'mil'
 export type PropMaterial = 'plastic' | 'carbon'
-export type Finish = 'matte' | 'satin' | 'gloss'
-export type Pattern = 'solid' | 'split' | 'stripe' | 'digital' | 'hazard'
+export type Finish = 'matte' | 'satin' | 'gloss' | 'metallic' | 'chrome'
+export type Pattern =
+  | 'solid' | 'split' | 'stripe' | 'digital' | 'hazard'
+  | 'carbon' | 'camo' | 'chevron' | 'racing' | 'tiger' | 'checker' | 'fade'
 
 export interface Internals {
   frameMaterial: FrameMaterial
@@ -63,6 +72,14 @@ export interface Livery {
   accent: string
   finish: Finish
   pattern: Pattern
+  /** Propeller colour. Optional (older files): black when missing. */
+  props?: 'black' | 'accent' | 'white' | 'clear'
+}
+
+/** The optional body fields with their defaults filled in. */
+export function bodyExtras(spec: Pick<DroneSpec, 'body'>): { arms: ArmStyle; guards: GuardStyle; leds: boolean; camera: CameraStyle } {
+  const b = spec.body
+  return { arms: b.arms ?? 'round', guards: b.guards ?? 'none', leds: !!b.leds, camera: b.camera ?? 'gimbal' }
 }
 
 export interface EvidenceSource { id: string; org: string; title: string; tier: number; url: string; date: string }
@@ -73,6 +90,14 @@ export interface Evidence {
   sources: EvidenceSource[]
   claims: EvidenceClaim[]
   approved: Partial<Record<'length' | 'width' | 'height' | 'rotor_diameter' | 'mass', { value: number; status: Provenance }>>
+}
+
+export interface ImportedMesh {
+  /** Key into mesh storage (IndexedDB in demo mode, Supabase Storage in cloud mode). */
+  storageKey: string
+  originalName: string
+  format: string
+  triangles: number
 }
 
 export interface DroneSpec {
@@ -86,12 +111,20 @@ export interface DroneSpec {
   ratios: ShapeRatios
   /** Published rotor diameter beats the ratio-derived surrogate. */
   rotorDiameterOverride?: number
-  body: { shape: BodyShape; gear: GearStyle; tail: TailStyle; thrust: 'nose' | 'pusher'; gpsMast: boolean; antennas: number; gimbal: boolean }
+  body: {
+    shape: BodyShape; gear: GearStyle; tail: TailStyle; thrust: 'nose' | 'pusher'; gpsMast: boolean; antennas: number; gimbal: boolean
+    /** Added in 2026-12. Optional so every older drone file still loads; read them through `bodyExtras`. */
+    arms?: ArmStyle
+    guards?: GuardStyle
+    leds?: boolean
+    camera?: CameraStyle
+  }
   internals: Internals
   weapons: LoadoutItem[]
   systems: LoadoutItem[]
   livery: Livery
   evidence?: Evidence
+  imported?: ImportedMesh
   /** Published mass for replicas and imports: the model reports its own estimate beside it. */
   publishedMassKg?: number
   notes?: string

@@ -13,7 +13,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import type { DroneSpec, Mount, Provenance } from './types'
+import type { DroneSpec, Mount, Provenance, ArmStyle, CameraStyle } from './types'
+import { bodyExtras } from './types'
 import { LAYOUTS, solveStations, type Station } from './layouts'
 import { resolveShape, type Shape } from './shape'
 import { batteryDims } from './battery'
@@ -22,7 +23,8 @@ export { batteryDims }
 
 export type MatKey =
   | 'hull' | 'hull2' | 'frame' | 'motor' | 'bell' | 'prop' | 'dark' | 'glass' | 'metal'
-  | 'accent' | 'weapon' | 'sensor' | 'navRed' | 'navGreen' | 'navWhite' | 'lamp' | 'battery'
+  | 'accent' | 'weapon' | 'sensor' | 'navRed' | 'navGreen' | 'navWhite' | 'lamp' | 'battery' | 'imported'
+  | 'led' | 'pcb' | 'rubber'
 
 export type PartKind = 'body' | 'arm' | 'motor' | 'gear' | 'module' | 'wing' | 'detail' | 'battery' | 'gimbal'
 
@@ -107,6 +109,92 @@ function rbox(x: number, y: number, z: number, rad?: number) {
   return new RoundedBoxGeometry(x, y, z, 3, Math.max(r, 1e-4))
 }
 function sphere(r: number, w = 20, h = 14) { return new THREE.SphereGeometry(r, w, h) }
+
+/** A round rod from a to b. */
+function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, seg = 10) {
+  const d = b.clone().sub(a)
+  const g = new THREE.CylinderGeometry(r, r, Math.max(d.length(), 1e-5), seg)
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()))
+  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+  return g
+}
+
+interface LoftSection { hw: number; hh: number; z?: number; nTop?: number; nBot?: number }
+
+/**
+ * A smooth closed hull lofted along X (tail at -l/2, nose at +l/2) from superellipse sections:
+ * exponent 2 is an ellipse, higher values square the section off. `sec(t)` gives the half-width and
+ * half-height as fractions of w/2 and h/2, and the section centre as a fraction of h.
+ */
+function loft(l: number, w: number, h: number, sec: (t: number) => LoftSection, nx = 26, nr = 32) {
+  const verts: number[] = []
+  const ring = (i: number) => i * nr
+  for (let i = 0; i <= nx; i++) {
+    const t = i / nx
+    const s = sec(t)
+    for (let j = 0; j < nr; j++) {
+      const a = (j / nr) * 2 * PI
+      const c = Math.cos(a), sn = Math.sin(a)
+      const ny = s.nTop ?? 2.5, nz = sn >= 0 ? (s.nTop ?? 2.5) : (s.nBot ?? 2.5)
+      const y = Math.sign(c) * Math.pow(Math.abs(c), 2 / ny) * s.hw * (w / 2)
+      const z = (s.z ?? 0) * h + Math.sign(sn) * Math.pow(Math.abs(sn), 2 / nz) * s.hh * (h / 2)
+      verts.push(-l / 2 + t * l, y, z)
+    }
+  }
+  const idx: number[] = []
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nr; j++) {
+    const j2 = (j + 1) % nr
+    idx.push(ring(i) + j, ring(i) + j2, ring(i + 1) + j2, ring(i) + j, ring(i + 1) + j2, ring(i + 1) + j)
+  }
+  const cap = (i: number) => {
+    let x = 0, y = 0, z = 0
+    for (let j = 0; j < nr; j++) { x += verts[(ring(i) + j) * 3]; y += verts[(ring(i) + j) * 3 + 1]; z += verts[(ring(i) + j) * 3 + 2] }
+    verts.push(x / nr, y / nr, z / nr)
+    return verts.length / 3 - 1
+  }
+  const c0 = cap(0), c1 = cap(nx)
+  for (let j = 0; j < nr; j++) {
+    const j2 = (j + 1) % nr
+    idx.push(c0, ring(0) + j2, ring(0) + j)
+    idx.push(c1, ring(nx) + j, ring(nx) + j2)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  g.setIndex(idx)
+  if (signedVolume(g) < 0) {
+    const ix = g.index!.array as unknown as number[]
+    const flipped: number[] = []
+    for (let k = 0; k < ix.length; k += 3) flipped.push(ix[k], ix[k + 2], ix[k + 1])
+    g.setIndex(flipped)
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+/** Rounded ends for lofted hulls: 0 at the very tip, 1 along the middle. */
+function ends(t: number, tail = 0.14, nose = 0.22, floor = 0.08) {
+  if (t < tail) return floor + (1 - floor) * Math.sqrt(Math.max(1 - ((tail - t) / tail) ** 2, 0))
+  if (t > 1 - nose) return floor + (1 - floor) * Math.sqrt(Math.max(1 - ((t - (1 - nose)) / nose) ** 2, 0))
+  return 1
+}
+
+/** A duct ring round a rotor, spin axis +Z: inner wall, rounded inlet lip, outer wall. */
+function ductRing(rIn: number, wall: number, height: number) {
+  const pts: THREE.Vector2[] = []
+  const lip = wall * 1.6
+  pts.push(new THREE.Vector2(rIn, -height / 2))
+  pts.push(new THREE.Vector2(rIn, height / 2 - lip))
+  for (let k = 0; k <= 6; k++) {
+    const a = PI - (k / 6) * PI
+    pts.push(new THREE.Vector2(rIn + lip / 2 + Math.cos(a) * lip / 2, height / 2 - lip / 2 + Math.sin(a) * lip / 2))
+  }
+  pts.push(new THREE.Vector2(rIn + wall, -height / 2 + wall))
+  pts.push(new THREE.Vector2(rIn + wall * 0.4, -height / 2))
+  pts.push(new THREE.Vector2(rIn, -height / 2))
+  const g = new THREE.LatheGeometry(pts, 40)
+  g.rotateX(PI / 2) // lathe axis Y -> Z
+  return g
+}
 
 /** Mirror across XZ and restore outward winding (negative scale flips it). */
 function mirrorY(g: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -199,44 +287,78 @@ function signedVolume(g: THREE.BufferGeometry): number {
   return v
 }
 
-/** One propeller blade along +X with taper and twist (port of prop_blade in airframe.py). */
-function blade(len: number, chord: number, thick: number, sections = 8) {
+/**
+ * One propeller blade along +X: a cambered aerofoil section, the planform of a real prop (narrow at
+ * the hub, widest near a third of the radius, an elliptical tip) and helical twist. Spans from the
+ * hub (12% radius) to the tip. Started as a port of prop_blade in airframe.py; the outline is the
+ * same length and mean chord, so mass and LiDAR cross-section barely move.
+ */
+function blade(len: number, chord: number, thick: number, sections = 12) {
+  const N = 10 // points round the section
+  const sec: [number, number][] = []
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * 2 * PI
+    const x = 0.5 * (1 + Math.cos(a)) // 1 = trailing edge, 0 = leading edge
+    const yt = 5 * 0.12 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4)
+    const yc = 0.06 * 4 * x * (1 - x) // camber line
+    sec.push([x - 0.35, (a < PI ? yc + yt : yc - yt)]) // pivot at 35% chord
+  }
   const verts: number[] = []
   for (let s = 0; s < sections; s++) {
-    const x = len * (0.12 + 0.88 * (s / (sections - 1)))
-    const taper = Math.min(Math.max(1 - 0.55 * (x / len) ** 2, 0.25), 1)
-    const tw = ((14 - 10 * (s / (sections - 1))) * PI) / 180
-    const c = chord * taper, th = thick * taper
-    const pts = [[c / 2, th / 2], [-c / 2, th / 2], [-c / 2, -th / 2], [c / 2, -th / 2]]
-    for (const [yy, zz] of pts) {
-      verts.push(x, yy * Math.cos(tw) - zz * Math.sin(tw), yy * Math.sin(tw) + zz * Math.cos(tw))
+    const u = s / (sections - 1)
+    const x = len * (0.12 + 0.88 * u)
+    const r = x / len
+    let plan = r < 0.32 ? 0.62 + 0.58 * Math.sin((r / 0.32) * PI / 2) : 1.2 - 0.62 * ((r - 0.32) / 0.68) ** 1.6
+    if (r > 0.9) plan *= Math.sqrt(Math.max(1 - ((r - 0.9) / 0.1) ** 2, 0.0)) * 0.85 + 0.15
+    const c = chord * plan * 0.95
+    // 12% thick at the root thinning to ~7% at the tip, never thinner than the moulding allows
+    const zs = Math.max(c * (1 - 0.4 * r), (thick * 0.8) / 0.12)
+    const tw = ((22 - 14 * r) * PI) / 180
+    const cs = Math.cos(tw), sn = Math.sin(tw)
+    for (const [px, pz] of sec) {
+      const yy = -px * c // leading edge toward +Y: a blade along +X on a dir = +1 rotor moves toward +Y
+      const zz = pz * zs
+      verts.push(x, yy * cs - zz * sn, yy * sn + zz * cs)
     }
   }
   const idx: number[] = []
   for (let i = 0; i < sections - 1; i++) {
-    const a = 4 * i, b = 4 * (i + 1)
-    for (let k = 0; k < 4; k++) {
-      const k2 = (k + 1) % 4
+    const a = N * i, b = N * (i + 1)
+    for (let k = 0; k < N; k++) {
+      const k2 = (k + 1) % N
       idx.push(a + k, b + k, b + k2, a + k, b + k2, a + k2)
     }
   }
   const n = verts.length / 3
   const avg = (o: number) => {
     let x = 0, y = 0, z = 0
-    for (let k = 0; k < 4; k++) { x += verts[(o + k) * 3]; y += verts[(o + k) * 3 + 1]; z += verts[(o + k) * 3 + 2] }
-    return [x / 4, y / 4, z / 4]
+    for (let k = 0; k < N; k++) { x += verts[(o + k) * 3]; y += verts[(o + k) * 3 + 1]; z += verts[(o + k) * 3 + 2] }
+    return [x / N, y / N, z / N]
   }
-  verts.push(...avg(0), ...avg(4 * (sections - 1)))
-  for (let k = 0; k < 4; k++) {
-    const k2 = (k + 1) % 4
+  verts.push(...avg(0), ...avg(N * (sections - 1)))
+  for (let k = 0; k < N; k++) {
+    const k2 = (k + 1) % N
     idx.push(n, k2, k)
-    idx.push(n + 1, 4 * (sections - 1) + k, 4 * (sections - 1) + k2)
+    idx.push(n + 1, N * (sections - 1) + k, N * (sections - 1) + k2)
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
   g.setIndex(idx)
+  if (signedVolume(g) < 0) {
+    const ix = g.index!.array as unknown as number[]
+    const flipped: number[] = []
+    for (let i = 0; i < ix.length; i += 3) flipped.push(ix[i], ix[i + 2], ix[i + 1])
+    g.setIndex(flipped)
+  }
   g.computeVertexNormals()
   return g
+}
+
+/** Prop hub with its nut, spin axis +Z, sitting on the motor shaft. */
+function propHub(r: number, h: number) {
+  const disc = cylZ(r, h * 0.55, 18); disc.translate(0, 0, -h * 0.2)
+  const nut = cylZ(r * 0.55, h * 0.8, 12, r * 0.28); nut.translate(0, 0, h * 0.45)
+  return mergeGeometries([fin(disc), fin(nut)])!
 }
 
 function rotorBlades(radius: number, count: number, chord: number, thick: number, phase = 0) {
@@ -297,12 +419,175 @@ function bodyGeometry(shape: string, l: number, w: number, h: number): THREE.Buf
       g.translate(0, 0, -h * 0.3)
       return [g]
     }
+    case 'shell': {
+      // A moulded camera-drone shell: widest just aft of centre, a raised spine, flatter belly,
+      // a nose that dips toward the camera.
+      return [loft(l, w, h, t => {
+        const e = ends(t, 0.16, 0.26, 0.1)
+        return {
+          hw: e * (0.84 + 0.16 * Math.sin(PI * Math.min(t * 1.15, 1))),
+          hh: e * (0.78 + 0.22 * Math.sin(PI * Math.pow(t, 0.85))),
+          z: 0.04 * Math.sin(PI * t) - (t > 0.72 ? 0.12 * ((t - 0.72) / 0.28) ** 2 : 0),
+          nTop: 2.3, nBot: 3.6,
+        }
+      })]
+    }
+    case 'hex': {
+      const g = new THREE.CylinderGeometry(0.5, 0.46, h, 6)
+      g.rotateX(PI / 2) // axis Y -> Z
+      g.rotateZ(PI / 6) // a flat face forward, vertices at the sides
+      g.scale(l / Math.cos(PI / 6), w, 1)
+      const flat = g.toNonIndexed(); flat.computeVertexNormals() // crisp facets, not a smoothed blob
+      return [flat]
+    }
     case 'capsule':
     default: {
       const g = new THREE.CapsuleGeometry(w / 2, Math.max(l - w, 1e-4), 10, 24)
       g.rotateZ(-PI / 2)
       g.scale(1, 1, h / w)
       return [g]
+    }
+  }
+}
+
+type BodyAdd = (n: string, g: THREE.BufferGeometry, m: MatKey, p: Provenance, k: PartKind) => void
+
+/**
+ * Hull plus everything that belongs to it. Classic shapes are one painted piece; the FPV shapes are
+ * carbon plates on standoffs with the electronics showing.
+ */
+function addBody(shape: string, l: number, w: number, h: number, cx: number, add: BodyAdd) {
+  const put = (name: string, g: THREE.BufferGeometry, m: MatKey, k: PartKind = 'body') => { g.translate(cx, 0, 0); add(name, g, m, EST, k) }
+  if (shape === 'blade' || shape === 'stack') {
+    const pt = Math.max(h * 0.1, 0.0012) // plate thickness
+    const plate = (len: number, wid: number) => {
+      const s = new THREE.Shape()
+      s.moveTo(len / 2, 0); s.lineTo(len * 0.3, wid / 2); s.lineTo(-len * 0.42, wid / 2); s.lineTo(-len / 2, wid * 0.3)
+      s.lineTo(-len / 2, -wid * 0.3); s.lineTo(-len * 0.42, -wid / 2); s.lineTo(len * 0.3, -wid / 2); s.closePath()
+      const g = new THREE.ExtrudeGeometry(s, { depth: pt, bevelEnabled: false })
+      g.translate(0, 0, -pt / 2)
+      return g
+    }
+    const bottom = plate(l, w); bottom.translate(0, 0, -h * 0.45); put('bottom_plate', bottom, 'frame', 'arm')
+    const top = plate(l * 0.82, w * 0.86); top.translate(-l * 0.04, 0, h * 0.45); put('top_plate', top, 'frame', 'arm')
+    for (const sx of [1, -1]) for (const sy of [1, -1]) {
+      const so = cylZ(Math.max(w * 0.035, 0.0012), h * 0.9, 8); so.translate(sx * l * 0.28, sy * w * 0.32, 0)
+      put(`standoff_${sx}${sy}`, so, 'metal', 'detail')
+    }
+    // flight-controller and ESC stack
+    for (const [i, z] of [[0, -h * 0.22], [1, h * 0.05]] as const) {
+      const board = box(l * 0.36, l * 0.36, Math.max(h * 0.05, 0.0008)); board.translate(-l * 0.02, 0, z)
+      put(`stack_board_${i}`, board, 'pcb', 'detail')
+      const chip = box(l * 0.1, l * 0.1, Math.max(h * 0.05, 0.0008)); chip.translate(-l * 0.02, 0, z + Math.max(h * 0.05, 0.0008))
+      put(`stack_chip_${i}`, chip, 'dark', 'detail')
+    }
+    const capr = Math.max(w * 0.07, 0.0015)
+    const cap = cylX(capr, capr, l * 0.22, 10); cap.translate(-l * 0.32, w * 0.18, -h * 0.25); put('capacitor', cap, 'dark', 'detail')
+    if (shape === 'blade') {
+      // a printed canopy over the stack, nose up front
+      const canopy = loft(l * 0.38, w * 0.46, h * 0.62, t => ({ hw: ends(t, 0.25, 0.35, 0.2), hh: ends(t, 0.25, 0.35, 0.2) * (0.55 + 0.45 * t), z: 0.1, nTop: 2.8, nBot: 6 }), 16, 24)
+      canopy.translate(l * 0.27, 0, h * 0.62)
+      put('canopy_shell', canopy, 'hull')
+    } else {
+      // TPU camera cage at the front
+      for (const sy of [1, -1]) {
+        const side = rbox(l * 0.16, Math.max(w * 0.04, 0.001), h * 0.75, Math.max(w * 0.01, 0.0003)); side.translate(l * 0.38, sy * w * 0.17, 0)
+        put(`cam_cage_${sy > 0 ? 'l' : 'r'}`, side, 'accent', 'detail')
+      }
+    }
+    // video antenna on the tail
+    const mast = cylZ(Math.max(w * 0.025, 0.0008), h * 1.6, 8); mast.rotateY(-0.35); mast.translate(-l * 0.5, 0, h * 0.9); put('vtx_antenna', mast, 'dark', 'detail')
+    const tip = sphere(Math.max(w * 0.06, 0.0015), 10, 8); tip.scale(1, 1, 1.4); tip.translate(-l * 0.5 - h * 0.28, 0, h * 1.65); put('vtx_tip', tip, 'accent', 'detail')
+    return
+  }
+  bodyGeometry(shape, l, w, h).forEach((g, i) => put(i ? `body_${i}` : 'body', g, 'hull'))
+  if (shape === 'hex') {
+    const capG = new THREE.CylinderGeometry(0.5, 0.5, h * 0.18, 6)
+    capG.rotateX(PI / 2); capG.rotateZ(PI / 6); capG.scale((l * 0.62) / Math.cos(PI / 6), w * 0.62, 1); capG.translate(0, 0, h * 0.55)
+    const capFlat = capG.toNonIndexed(); capFlat.computeVertexNormals()
+    put('hex_cap', capFlat, 'hull2')
+  }
+}
+
+/** The details that make a shell read as a product: belly chassis, sensors, vents, status light. */
+function addShellDetails(shape: string, l: number, w: number, h: number, cx: number, leds: boolean, add: BodyAdd) {
+  if (shape === 'blade' || shape === 'stack') return
+  const put = (name: string, g: THREE.BufferGeometry, m: MatKey) => { g.translate(cx, 0, 0); add(name, g, m, ASM, 'detail') }
+  const chassis = rbox(l * 0.7, w * 0.74, h * 0.2, h * 0.06); chassis.translate(-l * 0.02, 0, -h * 0.42); put('belly_chassis', chassis, 'hull2')
+  // forward obstacle-sensing pair and the downward vision pair
+  const sr = Math.max(Math.min(w, h) * 0.05, 0.0009)
+  const nose = shape === 'box' || shape === 'hex' ? l * 0.5 : shape === 'shell' ? l * 0.43 : l * 0.455
+  for (const sy of [1, -1]) {
+    const eye = cylX(sr, sr, l * 0.05, 16); eye.translate(nose - l * 0.025, sy * w * 0.15, h * 0.02); put(`front_sensor_${sy > 0 ? 'l' : 'r'}`, eye, 'glass')
+    const down = cylZ(sr * 0.9, h * 0.06, 14); down.translate(l * 0.12 * sy, 0, -h * 0.53); put(`down_sensor_${sy > 0 ? 'f' : 'r'}`, down, 'glass')
+  }
+  // cooling vents on the rear deck
+  for (let i = 0; i < 4; i++) {
+    const v = box(l * 0.012, w * 0.34, h * 0.05); v.translate(-l * 0.3 + i * l * 0.035, 0, h * 0.44); put(`vent_${i}`, v, 'dark')
+  }
+  const tail = box(l * 0.02, w * 0.42, h * 0.07); tail.translate(-l * 0.495, 0, h * 0.05); put('rear_light', tail, leds ? 'led' : 'navWhite')
+}
+
+/** One arm from the hull to a rotor station. Built along +X, then turned and moved into place. */
+function addArm(style: ArmStyle, tag: string, st: Station, len: number, S: Shape, bw: number, zb: number, add: BodyAdd) {
+  const yaw = Math.atan2(st.y, st.x)
+  const r = S.armRoot
+  const place = (g: THREE.BufferGeometry, x0 = 0) => { g.translate(x0, 0, 0); g.rotateZ(yaw); g.translate(Math.cos(yaw) * bw * 0.3, Math.sin(yaw) * bw * 0.3, zb); return g }
+  if (style === 'plate') {
+    const t = Math.max(r * 0.55, 0.0012)
+    add(`arm_${tag}`, place(box(len + S.motorR, r * 2.6, t), (len + S.motorR) / 2), 'frame', EST, 'arm')
+  } else if (style === 'square') {
+    add(`arm_${tag}`, place(rbox(len, r * 1.7, r * 1.7, r * 0.25), len / 2), 'frame', EST, 'arm')
+  } else if (style === 'folding') {
+    const arm = rbox(len * 0.9, r * 1.9, r * 1.5, r * 0.5); arm.translate(len * 0.55, 0, 0)
+    add(`arm_${tag}`, place(arm), 'hull2', EST, 'arm')
+    add(`arm_hinge_${tag}`, place(rbox(r * 3.2, r * 2.6, r * 2.3, r * 0.6), r * 1.6), 'dark', ASM, 'detail')
+    add(`arm_hinge_pin_${tag}`, place(cylZ(r * 0.45, r * 2.6, 10), r * 1.6), 'metal', ASM, 'detail')
+  } else {
+    add(`arm_${tag}`, place(cylX(S.armTip, r, len, 14), len / 2), 'frame', EST, 'arm')
+    add(`arm_clamp_${tag}`, place(cylX(r * 1.3, r * 1.3, Math.max(len * 0.08, r * 1.5), 14), Math.max(len * 0.04, r * 0.75)), 'dark', ASM, 'detail')
+  }
+  // motor mount under each motor
+  if (style !== 'plate') {
+    const mount = cylZ(S.motorR * 1.12, Math.max(r * 0.8, 0.001), 20); mount.translate(st.x, st.y, zb - S.motorH * 0.2)
+    add(`motor_mount_${tag}`, mount, style === 'folding' ? 'hull2' : 'frame', ASM, 'detail')
+  }
+}
+
+/** A brushless outrunner: stator can, air gap, bell with spokes and a shaft collar. sg = -1 hangs it below. */
+function addMotor(tag: string, x: number, y: number, z0: number, sg: number, S: Shape, add: BodyAdd) {
+  const R = S.motorR, H = S.motorH
+  const at = (g: THREE.BufferGeometry, zc: number) => { g.translate(x, y, z0 + sg * zc); return g }
+  add(`motor_${tag}`, at(cylZ(R, H * 0.45, 20), H * 0.03), 'motor', ASM, 'motor')
+  add(`motor_gap_${tag}`, at(cylZ(R * 0.9, H * 0.1, 20), H * 0.3), 'dark', ASM, 'motor')
+  add(`bell_${tag}`, at(cylZ(R * 0.97, H * 0.42, 22, sg > 0 ? R * 0.92 : R * 0.97), H * 0.56), 'bell', ASM, 'motor')
+  add(`bell_top_${tag}`, at(cylZ(R * 0.86, H * 0.03, 20), H * 0.775), 'dark', ASM, 'motor')
+  for (const a of [0, PI / 4, PI / 2, (3 * PI) / 4]) {
+    const spoke = box(R * 1.72, R * 0.16, H * 0.05); spoke.rotateZ(a)
+    add(`bell_spoke_${tag}_${a.toFixed(2)}`, at(spoke, H * 0.785), 'bell', ASM, 'motor')
+  }
+  add(`shaft_collar_${tag}`, at(cylZ(R * 0.3, H * 0.08, 12), H * 0.81), 'metal', ASM, 'motor')
+}
+
+/** Hoop guards or a full duct round each rotor station. */
+function addGuard(kind: 'guards' | 'ducts', tag: string, st: Station, S: Shape, zb: number, coax: boolean, add: BodyAdd) {
+  const r = S.propD / 2
+  const zp = zb + S.motorH * 0.8 + S.hubH
+  if (kind === 'ducts') {
+    const hgt = Math.max(S.propD * 0.22, coax ? (S.motorH * 0.8 + S.hubH) * 2.4 : 0)
+    const d = ductRing(r * 1.045, Math.max(r * 0.05, 0.0012), hgt)
+    d.translate(st.x, st.y, coax ? zb : zp - hgt * 0.3)
+    add(`duct_${tag}`, d, 'hull2', ASM, 'detail')
+  } else {
+    const ring = new THREE.TorusGeometry(r * 1.07, Math.max(S.armRoot * 0.32, 0.0012), 8, 48)
+    ring.translate(st.x, st.y, zp - S.hubH * 0.4)
+    add(`guard_${tag}`, ring, 'frame', ASM, 'detail')
+    const yaw = Math.atan2(st.y, st.x)
+    for (const da of [PI / 2, -PI / 2]) {
+      const a = yaw + da
+      const p0 = new THREE.Vector3(st.x + Math.cos(a) * S.motorR * 1.1, st.y + Math.sin(a) * S.motorR * 1.1, zb)
+      const p1 = new THREE.Vector3(st.x + Math.cos(a) * r * 1.07, st.y + Math.sin(a) * r * 1.07, zp - S.hubH * 0.4)
+      add(`guard_strut_${tag}_${da > 0 ? 'a' : 'b'}`, rod(p0, p1, Math.max(S.armRoot * 0.28, 0.001), 8), 'frame', ASM, 'detail')
     }
   }
 }
@@ -464,6 +749,9 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
   let feasible = true, residual = 0
 
   const usesNose = [...spec.weapons, ...spec.systems].some(m => m.mount === 'nose')
+  const ex = bodyExtras(spec)
+  // Open FPV frames only make sense on multirotors.
+  const shape = lay.kind !== 'ring' && (spec.body.shape === 'blade' || spec.body.shape === 'stack') ? 'box' : spec.body.shape
 
   // ── heli has its own assembly ──
   if (lay.kind === 'heli') {
@@ -471,9 +759,7 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
     const mastX = L / 2 - rr
     const cabX = mastX + bl * 0.06
     bodyCenter = new THREE.Vector3(cabX, 0, 0)
-    bodyGeometry(spec.body.shape === 'capsule' ? 'pod' : spec.body.shape, bl, bw, bh).forEach((g, i) => {
-      g.translate(cabX, 0, 0); add(i ? `cabin_${i}` : 'cabin', g, 'hull', EST, 'body')
-    })
+    addBody(shape === 'capsule' ? 'pod' : shape, bl, bw, bh, cabX, add)
     const canopy = sphere(0.5, 22, 14); canopy.scale(bl * 0.34, bw * 0.78, bh * 0.5); canopy.translate(cabX + bl * 0.2, 0, bh * 0.12)
     add('canopy', canopy, 'glass', EST, 'detail')
     const tailR = rr * 0.18
@@ -486,7 +772,7 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
       add('tail_boom', boom, 'hull2', EST, 'arm')
     }
     const mast = cylZ(bw * 0.1, bh * 0.7, 14); mast.translate(mastX, 0, bh * 0.55); add('main_mast', mast, 'metal', ASM, 'detail')
-    const hub = cylZ(bw * 0.22, S.hubH * 1.4, 18)
+    const hub = propHub(bw * 0.22, S.hubH * 1.4)
     rotors.push({
       index: 0, tag: 'main', center: new THREE.Vector3(mastX, 0, bh * 0.95), axis: new THREE.Vector3(0, 0, 1), dir: 1,
       radius: rr, role: 'main', blades: rotorBlades(rr, Math.max(S.bladeCount, 2), S.bladeChord * 1.6, S.bladeThick), hub: fin(hub),
@@ -501,10 +787,12 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
       radius: tailR, role: 'tail', blades: rotorBlades(tailR, 2, S.bladeChord * 0.7, S.bladeThick), hub: fin(thub),
     })
     addGear(spec, S, bl, bw, bh, cabX, add)
-    if (spec.body.gimbal && !usesNose) addGimbal(S, bl, bh, cabX, add)
+    if (spec.body.gimbal && !usesNose) addGimbal(ex.camera, S, bl, bh, cabX, add)
+    if (ex.leds) { const tl = sphere(Math.max(tailR * 0.18, 0.003), 10, 8); tl.translate(tx, 0, bh * 0.1); add('tail_led', tl, 'led', ASM, 'detail') }
   } else {
     // ── rotorcraft rings, quadplanes and aeroplanes share the body ──
-    bodyGeometry(spec.body.shape, bl, bw, bh).forEach((g, i) => add(i ? `body_${i}` : 'body', g, 'hull', EST, 'body'))
+    addBody(shape, bl, bw, bh, 0, add)
+    if (lay.kind === 'ring') addShellDetails(shape, bl, bw, bh, 0, ex.leds, add)
     bodyCenter = new THREE.Vector3(0, 0, 0)
 
     if (lay.kind === 'wing' || lay.kind === 'wing_ring') {
@@ -520,7 +808,7 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
       const px = spec.body.thrust === 'nose' ? bl * 0.5 + 0.012 : -bl * 0.5 - 0.012
       const spin = sphere(Math.max(S.motorR * 0.9, 0.012), 16, 10); spin.scale(1.5, 1, 1); spin.translate(px, 0, 0)
       add('spinner', spin, 'accent', ASM, 'detail')
-      const hub = cylZ(Math.max(S.motorR * 0.5, 0.008), 0.012, 12)
+      const hub = propHub(Math.max(S.motorR * 0.5, 0.008), 0.012)
       rotors.push({
         index: 0, tag: spec.body.thrust, center: new THREE.Vector3(px + (spec.body.thrust === 'nose' ? 0.014 : -0.014), 0, 0),
         axis: new THREE.Vector3(1, 0, 0), dir: 1, radius: pr, role: 'thrust',
@@ -539,20 +827,23 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
         const yaw = Math.atan2(st.y, st.x)
         const armLen = Math.hypot(st.x, st.y) - bw * 0.34
         if (!boom && armLen > 1e-4) {
-          const arm = cylX(S.armTip, S.armRoot, armLen, 14)
-          arm.translate(armLen / 2, 0, 0); arm.rotateZ(yaw)
-          arm.translate(Math.cos(yaw) * bw * 0.3, Math.sin(yaw) * bw * 0.3, zb)
-          add(`arm_${st.tag}`, arm, 'frame', EST, 'arm')
+          addArm(ex.arms, st.tag, st, armLen, S, bw, zb, add)
+          if (ex.leds) {
+            const strip = box(armLen * 0.55, S.armRoot * 0.9, Math.max(S.armRoot * 0.3, 0.0008))
+            strip.translate(armLen * 0.5, 0, 0); strip.rotateZ(yaw)
+            strip.translate(Math.cos(yaw) * bw * 0.3, Math.sin(yaw) * bw * 0.3, zb - S.armRoot * 1.05)
+            add(`led_strip_${st.tag}`, strip, 'led', ASM, 'detail')
+          }
+        } else if (boom && ex.leds) {
+          const pod = sphere(Math.max(S.motorR * 0.35, 0.003), 10, 8); pod.translate(st.x, st.y, zb - S.motorH * 0.35)
+          add(`led_${st.tag}`, pod, 'led', ASM, 'detail')
         }
+        if (ex.guards !== 'none' && lay.kind === 'ring') addGuard(ex.guards, st.tag, st, S, zb, lay.coax === 2, add)
         const levels: [number, string][] = lay.coax === 2 ? [[1, '_upper'], [-1, '_lower']] : [[1, '']]
         for (const [sg, sfx] of levels) {
-          const pod = cylZ(S.motorR, S.motorH * 0.62, 18); pod.translate(st.x, st.y, zb + sg * S.motorH * 0.12)
-          add(`motor_${st.tag}${sfx}`, pod, 'motor', ASM, 'motor')
-          const bell = cylZ(S.motorR * 0.94, S.motorH * 0.42, 18, S.motorR * 0.8)
-          bell.translate(st.x, st.y, zb + sg * S.motorH * 0.58)
-          add(`bell_${st.tag}${sfx}`, bell, 'bell', ASM, 'motor')
+          addMotor(`${st.tag}${sfx}`, st.x, st.y, zb, sg, S, add)
           const zp = zb + sg * (S.motorH * 0.8 + S.hubH)
-          const hub = cylZ(S.motorR * 0.55, S.hubH, 14)
+          const hub = propHub(S.motorR * 0.55, S.hubH)
           // Adjacent rotors counter-rotate; coaxial pairs counter-rotate.
           const dir = (((st.index % 2 === 0) ? 1 : -1) * (sg > 0 ? 1 : -1)) as 1 | -1
           rotors.push({
@@ -572,7 +863,7 @@ export function buildGeometry(spec: DroneSpec, shapeOverride?: Partial<Shape>): 
 
     if (lay.kind !== 'wing') addExtras(spec, S, bl, bw, bh, add)
     else if (spec.body.gpsMast || spec.body.antennas) addExtras({ ...spec, internals: { ...spec.internals } }, S, bl, bw, bh, add, true)
-    if (spec.body.gimbal && !usesNose) addGimbal(S, bl, bh, 0, add)
+    if (spec.body.gimbal && !usesNose) addGimbal(lay.kind === 'ring' ? ex.camera : ex.camera === 'fpv' ? 'gimbal' : ex.camera, S, bl, bh, 0, add)
     addGear(spec, S, bl, bw, bh, 0, add)
   }
 
@@ -722,17 +1013,40 @@ function addBooms(stations: Station[], S: Shape, bw: number, zb: number, add: (n
   void bw
 }
 
-function addGimbal(S: Shape, bl: number, bh: number, cx: number, add: (n: string, g: THREE.BufferGeometry, m: MatKey, p: Provenance, k: PartKind) => void) {
+function addGimbal(style: CameraStyle, S: Shape, bl: number, bh: number, cx: number, add: (n: string, g: THREE.BufferGeometry, m: MatKey, p: Provenance, k: PartKind) => void) {
   const gw = S.gimbalW, gh = S.gimbalH
   const gx = cx + bl * 0.42
-  const yoke = box(gw * 0.55, gw * 1.25, gh * 0.45); yoke.translate(gx, 0, -bh * 0.42)
-  add('gimbal_yoke', yoke, 'dark', EST, 'gimbal')
-  const head = rbox(gw, gw * 0.95, gh); head.translate(gx + gw * 0.12, 0, -bh * 0.42 - gh * 0.62)
-  add('camera_head', head, 'sensor', EST, 'gimbal')
-  for (const [i, o] of [[0, 1], [1, -1]] as const) {
-    const lens = cylX(gw * 0.21, gw * 0.21, gw * 0.3, 18)
-    lens.translate(gx + gw * 0.62, o * gw * 0.24, -bh * 0.42 - gh * 0.62)
-    add(`sensor_aperture_${i}`, lens, 'glass', EST, 'gimbal')
+  const put = (name: string, g: THREE.BufferGeometry, m: MatKey) => add(name, g, m, EST, 'gimbal')
+  if (style === 'fpv') {
+    // a small fixed camera in a cage on the nose, tilted up for forward flight
+    const c = gw * 0.55
+    const cam = rbox(c, c, c, c * 0.18); cam.rotateY(-0.35); cam.translate(gx + c * 0.2, 0, 0); put('fpv_camera', cam, 'sensor')
+    const lens = cylX(c * 0.32, c * 0.38, c * 0.45, 16); lens.rotateY(-0.35); lens.translate(gx + c * 0.62, 0, c * 0.16); put('sensor_aperture_0', lens, 'glass')
+    return
+  }
+  const k = style === 'cinema' ? 1.8 : style === 'dual' ? 1.2 : 1
+  const w = gw * k, h = gh * k
+  const z0 = -bh * 0.42
+  // yaw motor under the hull, roll arm down one side, pitch motor holding the camera
+  const yawM = cylZ(w * 0.26, h * 0.22, 18); yawM.translate(gx, 0, z0 - h * 0.08); put('gimbal_yaw_motor', yawM, 'dark')
+  const drop = box(w * 0.12, w * 0.12, h * 0.75); drop.translate(gx - w * 0.05, w * 0.56, z0 - h * 0.48); put('gimbal_roll_arm', drop, 'dark')
+  const bridge = box(w * 0.12, w * 0.6, w * 0.1); bridge.translate(gx - w * 0.05, w * 0.28, z0 - h * 0.14); put('gimbal_bridge', bridge, 'dark')
+  const pitchM = cylY(w * 0.2, w * 0.14, 16); pitchM.translate(gx, w * 0.5, z0 - h * 0.72); put('gimbal_pitch_motor', pitchM, 'dark')
+  const headW = style === 'dual' ? w * 1.15 : w * 0.9
+  const head = rbox(w * 0.85, headW * 0.8, h * 0.78, Math.min(w, h) * 0.12); head.translate(gx + w * 0.08, 0, z0 - h * 0.72); put('camera_head', head, 'sensor')
+  const lensX = gx + w * 0.5
+  if (style === 'dual') {
+    const big = cylX(w * 0.19, w * 0.19, w * 0.12, 20); big.translate(lensX, w * 0.16, z0 - h * 0.72); put('sensor_aperture_0', big, 'glass')
+    const ring = cylX(w * 0.24, w * 0.24, w * 0.08, 20); ring.translate(lensX - w * 0.04, w * 0.16, z0 - h * 0.72); put('lens_ring_0', ring, 'metal')
+    const ir = cylX(w * 0.13, w * 0.13, w * 0.12, 18); ir.translate(lensX, -w * 0.2, z0 - h * 0.72); put('sensor_aperture_1', ir, 'dark')
+    const lrf = cylX(w * 0.05, w * 0.05, w * 0.1, 10); lrf.translate(lensX, -w * 0.02, z0 - h * 0.52); put('rangefinder', lrf, 'accent')
+  } else {
+    const len = style === 'cinema' ? w * 0.9 : w * 0.22
+    const barrel = cylX(w * 0.24, w * 0.27, len, 22); barrel.translate(lensX + len / 2 - w * 0.06, 0, z0 - h * 0.72); put('lens_barrel', barrel, 'metal')
+    const glassG = cylX(w * 0.2, w * 0.2, w * 0.04, 22); glassG.translate(lensX + len - w * 0.05, 0, z0 - h * 0.72); put('sensor_aperture_0', glassG, 'glass')
+    if (style === 'cinema') {
+      const grip = cylX(w * 0.29, w * 0.29, w * 0.08, 22); grip.translate(lensX + len * 0.4, 0, z0 - h * 0.72); put('focus_ring', grip, 'rubber')
+    }
   }
 }
 
@@ -740,17 +1054,28 @@ function addGear(spec: DroneSpec, S: Shape, bl: number, bw: number, bh: number, 
   const style = spec.body.gear
   if (style === 'none') return
   const h = Math.max(S.gearH, 0.004)
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
   if (style === 'skids') {
+    const zs = -bh * 0.5 - Math.max(bh * 0.28, 0.003)
+    const r = Math.max(bw * 0.035, 0.0015)
     for (const sy of [1, -1]) {
-      const sk = rbox(bl * 0.3, bw * 0.1, Math.max(bh * 0.16, 0.003)); sk.translate(cx - bl * 0.22, sy * bw * 0.3, -bh * 0.44)
-      add(`skid_${sy > 0 ? 'left' : 'right'}`, sk, 'dark', ASM, 'gear')
+      const side = sy > 0 ? 'left' : 'right'
+      const ys = sy * bw * 0.42
+      const tube = cylX(r, r, bl * 0.62, 12); tube.translate(cx - bl * 0.02, ys, zs)
+      add(`skid_${side}`, tube, 'dark', ASM, 'gear')
+      for (const sx of [1, -1]) {
+        const end = rod(V(cx - bl * 0.02 + sx * bl * 0.31, ys, zs), V(cx - bl * 0.02 + sx * bl * 0.38, ys, zs + r * 4), r, 10)
+        add(`skid_tip_${side}_${sx > 0 ? 'f' : 'r'}`, end, 'dark', ASM, 'gear')
+        add(`skid_strut_${side}_${sx > 0 ? 'f' : 'r'}`, rod(V(cx + sx * bl * 0.16, sy * bw * 0.26, -bh * 0.36), V(cx + sx * bl * 0.2, ys, zs), r * 0.85, 10), 'dark', ASM, 'gear')
+      }
     }
   } else if (style === 'legs') {
     for (const sx of [1, -1]) for (const sy of [1, -1]) {
+      const id = `${sx > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`
       const leg = cylZ(bw * 0.045, h, 10); leg.translate(cx + sx * bl * 0.24, sy * bw * 0.34, -bh * 0.4 - h / 2)
-      add(`leg_${sx > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, leg, 'frame', ASM, 'gear')
-      const foot = sphere(bw * 0.06, 10, 8); foot.translate(cx + sx * bl * 0.24, sy * bw * 0.34, -bh * 0.4 - h)
-      add(`foot_${sx > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, foot, 'dark', ASM, 'gear')
+      add(`leg_${id}`, leg, 'frame', ASM, 'gear')
+      const foot = cylZ(bw * 0.07, Math.max(bw * 0.03, 0.001), 14, bw * 0.055); foot.translate(cx + sx * bl * 0.24, sy * bw * 0.34, -bh * 0.4 - h)
+      add(`foot_${id}`, foot, 'rubber', ASM, 'gear')
     }
   } else if (style === 'rails') {
     for (const sy of [1, -1]) {
@@ -760,6 +1085,26 @@ function addGear(spec: DroneSpec, S: Shape, bl: number, bw: number, bh: number, 
       }
       const rail = cylX(bw * 0.045, bw * 0.045, bl * 0.66, 10); rail.translate(cx, sy * bw * 0.32, -bh * 0.4 - h)
       add(`rail_${sy > 0 ? 'left' : 'right'}`, rail, 'dark', ASM, 'gear')
+    }
+  } else if (style === 'floats') {
+    const fh = Math.max(h, bh * 0.6)
+    const fr = bw * 0.17
+    for (const sy of [1, -1]) {
+      const side = sy > 0 ? 'left' : 'right'
+      const pont = new THREE.CapsuleGeometry(fr, Math.max(bl * 0.85 - 2 * fr, 1e-4), 8, 16)
+      pont.rotateZ(-PI / 2); pont.scale(1, 1, 0.8); pont.translate(cx, sy * bw * 0.55, -bh * 0.45 - fh)
+      add(`float_${side}`, pont, 'accent', ASM, 'gear')
+      for (const sx of [1, -1]) {
+        add(`float_strut_${side}_${sx > 0 ? 'f' : 'r'}`, rod(V(cx + sx * bl * 0.2, sy * bw * 0.24, -bh * 0.38), V(cx + sx * bl * 0.22, sy * bw * 0.55, -bh * 0.45 - fh + fr * 0.6), Math.max(bw * 0.03, 0.0012), 10), 'frame', ASM, 'gear')
+      }
+    }
+  } else if (style === 'tripod') {
+    for (const [i, a] of [0, (2 * PI) / 3, (4 * PI) / 3].entries()) {
+      const top = V(cx + Math.cos(a) * bl * 0.12, Math.sin(a) * bw * 0.25, -bh * 0.38)
+      const foot = V(cx + Math.cos(a) * bl * 0.36, Math.sin(a) * bw * 0.62, -bh * 0.4 - h)
+      add(`tripod_leg_${i}`, rod(top, foot, Math.max(bw * 0.04, 0.0015), 10), 'frame', ASM, 'gear')
+      const pad = cylZ(bw * 0.075, Math.max(bw * 0.03, 0.001), 14); pad.translate(foot.x, foot.y, foot.z)
+      add(`tripod_pad_${i}`, pad, 'rubber', ASM, 'gear')
     }
   }
 }
@@ -777,10 +1122,33 @@ function addExtras(spec: DroneSpec, S: Shape, bl: number, bw: number, bh: number
   if (!skipBattery) {
     const d = batteryDims(spec)
     const pos = batteryPosition(spec, S, bl, bh)
+    // A moulded shell carries its pack in a bay; only the top shows. (Drawing only: the mass model
+    // keeps the pack where points.ts puts it.)
+    if (spec.body.shape === 'shell' && LAYOUTS[spec.layout].kind === 'ring') pos.z -= d.z * 0.8
     const bat = rbox(d.x, d.y, d.z, Math.min(d.y, d.z) * 0.15); bat.translate(pos.x, pos.y, pos.z)
     add('battery_pack', bat, 'battery', ASM, 'battery')
-    const stripe = box(d.x * 0.18, d.y * 1.01, d.z * 1.01); stripe.translate(pos.x + d.x * 0.3, pos.y, pos.z)
-    add('battery_label', stripe, 'accent', ASM, 'detail')
+    const open = spec.body.shape === 'blade' || spec.body.shape === 'stack'
+    if (open) {
+      // a LiPo strapped on top, lead and balance plug out the back
+      for (const sx of [1, -1]) {
+        const strap = box(d.x * 0.12, d.y * 1.06, d.z * 1.08); strap.translate(pos.x + sx * d.x * 0.24, pos.y, pos.z)
+        add(`battery_strap_${sx > 0 ? 'f' : 'r'}`, strap, 'rubber', ASM, 'detail')
+      }
+      const lead = cylX(d.z * 0.12, d.z * 0.12, d.x * 0.3, 8); lead.translate(pos.x - d.x * 0.62, pos.y + d.y * 0.2, pos.z)
+      add('battery_lead', lead, 'dark', ASM, 'detail')
+      const plug = box(d.x * 0.1, d.y * 0.32, d.z * 0.45); plug.translate(pos.x - d.x * 0.8, pos.y + d.y * 0.2, pos.z)
+      add('battery_plug', plug, 'accent', ASM, 'detail')
+    } else {
+      const stripe = box(d.x * 0.18, d.y * 1.01, d.z * 1.01); stripe.translate(pos.x + d.x * 0.3, pos.y, pos.z)
+      add('battery_label', stripe, 'accent', ASM, 'detail')
+      // charge level LEDs on the back face, and a grip ridge
+      for (let i = 0; i < 4; i++) {
+        const dot = box(d.x * 0.02, d.y * 0.07, d.z * 0.12); dot.translate(pos.x - d.x * 0.505, pos.y - d.y * 0.18 + i * d.y * 0.12, pos.z + d.z * 0.1)
+        add(`battery_led_${i}`, dot, 'led', ASM, 'detail')
+      }
+      const grip = rbox(d.x * 0.36, d.y * 0.7, d.z * 0.12, d.z * 0.05); grip.translate(pos.x - d.x * 0.15, pos.y, pos.z + d.z * 0.52)
+      add('battery_grip', grip, 'dark', ASM, 'detail')
+    }
   }
   if (spec.body.gpsMast) {
     const stalk = cylZ(bw * 0.035, bh * 0.55, 10); stalk.translate(-bl * 0.3, 0, bh * 0.62)
@@ -805,7 +1173,7 @@ export interface MergeOptions { includeRotors?: boolean; collision?: boolean }
 /** One mesh of everything (Z-up, metres). `collision` drops blades, lenses, antennas and lights. */
 export function mergeDrone(g: DroneGeometry, opt: MergeOptions = {}): THREE.BufferGeometry {
   const list: THREE.BufferGeometry[] = []
-  const skip = /^(sensor_aperture|antenna_|nav_|canopy|battery_label|wingtip_)/
+  const skip = /^(sensor_aperture|antenna_|nav_|canopy|battery_label|battery_led|wingtip_|led_|vent_|front_sensor|down_sensor|rear_light|vtx_|guard_strut|lens_|rangefinder|bell_spoke|bell_top|shaft_collar|motor_gap)/
   for (const p of g.parts) {
     if (opt.collision && (skip.test(p.name) || p.mat === 'glass')) continue
     list.push(plain(p.geo))

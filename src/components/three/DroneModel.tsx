@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
 import type { DroneSpec } from '../../engine/types'
 import { buildGeometry, mergeByMaterial, type DroneGeometry, type MatKey } from '../../engine/geometry'
-import { droneMaterials, updateDroneMaterials } from './materials'
+import { droneMaterials, setHullSeams, updateDroneMaterials } from './materials'
 
 export const Z_UP_TO_Y_UP: [number, number, number] = [-Math.PI / 2, 0, 0]
 
@@ -39,10 +39,17 @@ export function DroneModel({ spec, geometry, spin = 0, thermal = false, castShad
   const size = Math.max(g.size.x, g.size.y)
   // One material set per model (and view mode), re-coloured in place: new materials would mean new
   // shader compiles, which stall the page every time a slider moves or the hub cycles drones.
+  const matOpts = { stealth, thermal, frame: spec.internals.frameMaterial, carbonProps: spec.internals.propMaterial === 'carbon' }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const mats = useMemo(() => droneMaterials(spec.livery, size, { stealth, thermal }), [thermal])
-  useMemo(() => updateDroneMaterials(mats, spec.livery, size, { stealth, thermal }),
-    [mats, spec.livery.primary, spec.livery.secondary, spec.livery.accent, spec.livery.finish, spec.livery.pattern, size, stealth, thermal])
+  const mats = useMemo(() => droneMaterials(spec.livery, size, matOpts), [thermal])
+  useMemo(() => updateDroneMaterials(mats, spec.livery, size, matOpts),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mats, spec.livery.primary, spec.livery.secondary, spec.livery.accent, spec.livery.finish, spec.livery.pattern, spec.livery.props,
+      spec.internals.frameMaterial, spec.internals.propMaterial, size, stealth, thermal])
+  useMemo(() => setHullSeams(mats, {
+    bodyX: g.bodyCenter.x, bodyZ: g.bodyCenter.z, bodyL: g.shape.bodyL, bodyH: g.shape.bodyH, halfW: g.shape.bodyW / 2,
+    on: !spec.imported && spec.body.shape !== 'blade' && spec.body.shape !== 'stack',
+  }), [mats, g, spec.imported, spec.body.shape])
   useWarmShaders(mats, castShadow)
   const merged = useMemo(() => mergeByMaterial(g), [g])
   useEffect(() => () => { merged.forEach(m => m.dispose()) }, [merged])

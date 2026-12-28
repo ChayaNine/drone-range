@@ -5,9 +5,14 @@
 import * as THREE from 'three'
 import type { DroneSpec } from '../engine/types'
 import { buildGeometry, mergeByMaterial } from '../engine/geometry'
-import { droneMaterials, updateDroneMaterials } from '../components/three/materials'
+import { droneMaterials, setHullSeams, updateDroneMaterials } from '../components/three/materials'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { installThreeConsole } from '../components/three/console'
+
+installThreeConsole()
 
 let renderer: THREE.WebGLRenderer | null = null
+let envMap: THREE.Texture | null = null
 const cache = new Map<string, string>()
 /** One material set per stealth mode, re-coloured per drone, so thumbnails never recompile shaders. */
 const matSets = new Map<boolean, ReturnType<typeof droneMaterials>>()
@@ -20,6 +25,10 @@ function getRenderer() {
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.debug.checkShaderErrors = import.meta.env.DEV
+  // Reflections for clear-coat, metallic and chrome paint: without an environment they render black.
+  const pm = new THREE.PMREMGenerator(renderer)
+  envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture
+  pm.dispose()
   return renderer
 }
 
@@ -36,12 +45,16 @@ export function renderDrone(spec: DroneSpec, o: ShotOpts = {}): string {
   r.setSize(w, h, false)
   const scene = new THREE.Scene()
   if (o.bg) scene.background = new THREE.Color(o.bg)
+  scene.environment = envMap
+  scene.environmentIntensity = 0.55
   const g = buildGeometry(spec)
   const size = Math.max(g.size.x, g.size.y)
   const stealth = spec.systems.some(s => s.id === 'stealth')
   let mats = matSets.get(stealth)
-  if (!mats) { mats = droneMaterials(spec.livery, size, { stealth }); matSets.set(stealth, mats) }
-  updateDroneMaterials(mats, spec.livery, size, { stealth })
+  const opts = { stealth, frame: spec.internals.frameMaterial, carbonProps: spec.internals.propMaterial === 'carbon' }
+  if (!mats) { mats = droneMaterials(spec.livery, size, opts); matSets.set(stealth, mats) }
+  updateDroneMaterials(mats, spec.livery, size, opts)
+  setHullSeams(mats, { bodyX: g.bodyCenter.x, bodyZ: g.bodyCenter.z, bodyL: g.shape.bodyL, bodyH: g.shape.bodyH, halfW: g.shape.bodyW / 2, on: spec.body.shape !== 'blade' && spec.body.shape !== 'stack' })
   const merged = mergeByMaterial(g)
   for (const [k, geo] of merged) scene.add(new THREE.Mesh(geo, mats[k]))
   const zAxis = new THREE.Vector3(0, 0, 1)

@@ -1,6 +1,11 @@
 /** Small helpers that keep the 3D views smooth without changing how they look. */
 import { useEffect, useState, type RefObject } from 'react'
 import type { WebGLRenderer } from 'three'
+import { installThreeConsole } from './console'
+
+// Every page with a canvas imports this module, so the filter is in place before the first
+// canvas exists, while pages without 3D never download three.js at all.
+installThreeConsole()
 
 /**
  * Production renderers skip three's per-shader error check: it forces the browser to finish each
