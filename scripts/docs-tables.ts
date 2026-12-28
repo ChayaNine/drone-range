@@ -3,7 +3,7 @@
  * can't drift from the game.
  *
  *   npm run docs:tables                  # print every table
- *   npm run docs:tables -- weapons       # print one: weapons | systems | weaponsBrief | systemsBrief | layouts | motors | missions | environments
+ *   npm run docs:tables -- weapons       # print one: weapons | systems | weaponsBrief | systemsBrief | choices | layouts | motors | missions | environments
  *   npm run docs:tables -- --write       # rewrite the tables inside README.md and docs/*.md
  *   npm run docs:tables -- --check       # exit 1 if any of them is out of date (CI runs this)
  *
@@ -17,8 +17,9 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LAYOUTS } from '../src/engine/layouts'
-import { MOTORS, SYSTEMS, WEAPONS } from '../src/engine/parts'
+import { AVIONICS, CHEMISTRY, FRAME_MATERIALS, MOTORS, PROP_MATERIALS, SYSTEMS, WEAPONS } from '../src/engine/parts'
 import { ENVIRONMENTS, MISSIONS } from '../src/sim/catalog'
+import { ARM_STYLES, BODY_SHAPES, CAMERA_STYLES, FINISHES, GEAR_STYLES, GUARD_STYLES, PATTERNS, PROP_COLOURS, RING_ONLY_SHAPES, TAIL_STYLES } from '../src/engine/options'
 
 const table = (head: string[], rows: (string | number)[][]) =>
   [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n')
@@ -38,6 +39,27 @@ export const tables: Record<string, () => string> = {
     WEAPONS.map(w => [`\`${w.id}\``, w.name, `${w.massKg} kg · ${w.powerW} W`, w.mounts.join(', '), w.blurb])),
   systemsBrief: () => table(['id', 'Name', 'Weight · power', 'Mounts', 'What it does'],
     SYSTEMS.map(s => [`\`${s.id}\``, s.name, `${SCALES.has(s.id) ? 'scales' : `${s.massKg} kg`} · ${s.powerW ? `${s.powerW} W` : 'none'}`, s.mounts.join(', '), s.blurb])),
+  choices: () => {
+    const c = (l: readonly string[]) => l.map(v => `\`${v}\``).join(', ')
+    return table(['Field', 'Choices', 'Notes'], [
+      ['`body.shape`', c(BODY_SHAPES), `${c(RING_ONLY_SHAPES)} are open FPV frames, multirotors only`],
+      ['`body.arms`', c(ARM_STYLES), 'Multirotors. Optional, default `round`. Plates are light and tough, folding arms carry hinge weight'],
+      ['`body.guards`', c(GUARD_STYLES), 'Multirotors. Optional, default `none`. Ducts: +12% static thrust, quieter, more drag at speed'],
+      ['`body.gear`', c(GEAR_STYLES), 'Floats are heavy and draggy'],
+      ['`body.camera`', c(CAMERA_STYLES), 'Used when `body.gimbal` is true. Optional, default `gimbal`. `fpv` is multirotors only'],
+      ['`body.leds`', '`true`, `false`', 'Optional. Costs 4 W and some stealth'],
+      ['`body.tail`', c(TAIL_STYLES), 'Aeroplanes'],
+      ['`body.thrust`', '`nose`, `pusher`', 'Aeroplanes'],
+      ['`livery.finish`', c(FINISHES), 'Chrome returns little light to a LiDAR'],
+      ['`livery.pattern`', c(PATTERNS), ''],
+      ['`livery.props`', c(PROP_COLOURS), 'Optional, default `black`'],
+      ['`internals.frameMaterial`', c(Object.keys(FRAME_MATERIALS)), 'Carbon frames show a woven carbon finish'],
+      ['`internals.avionics`', c(Object.keys(AVIONICS)), ''],
+      ['`internals.propMaterial`', c(Object.keys(PROP_MATERIALS)), ''],
+      ['`internals.battery.chemistry`', c(Object.keys(CHEMISTRY)), '`lipo` high current, `liion` long endurance, `hydrogen` hours of flight with a heavy stack'],
+      ['mounts', '`belly`, `nose`, `top`, `tail`, `left`, `right`', 'The last two are pylons'],
+    ])
+  },
   layouts: () => table(['id', 'Airframe', 'Flies as', 'Notes', '`length` × `width` mean'],
     Object.entries(LAYOUTS).map(([id, l]) => [`\`${id}\``, l.label, KIND[l.kind], l.blurb, l.envelope])),
   motors: () => table(['id', 'Motor', 'Cells', 'Max power', 'Mass', 'Prop (m)'],

@@ -2,11 +2,11 @@
 
 **Fly it. Shoot it. Fork it.**
 
-![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-green)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![three.js](https://img.shields.io/badge/three.js-r186-black)
 ![React](https://img.shields.io/badge/React-19-61dafb)
-[![CI](https://github.com/YOUR-USER/drone-range/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR-USER/drone-range/actions/workflows/ci.yml)
+[![CI](https://github.com/ChayaNine/drone-range/actions/workflows/ci.yml/badge.svg)](https://github.com/ChayaNine/drone-range/actions/workflows/ci.yml)
 
 An open-source drone flight and combat simulator that runs in your browser. **Every drone is one small JSON file.** The simulator works out its mass, thrust, drag, battery life and balance from that file, and the flight model and the weapons use those numbers, so a heavier turret really does make a drone slower and shorten its flight.
 
@@ -16,15 +16,17 @@ Pick a drone, a place and a job. Thread rings between towers, shoot targets, net
 | --- | --- |
 | **Missions** | 7: Free Flight, Ring Run, Target Range, Intercept, Delivery, Recon Sweep, Survival, plus a daily challenge that is the same for everyone |
 | **Places** | 5: desert range, city blocks, pine valley, harbour, night ops |
-| **Drones** | 9 included, from a 1.3 kg starter quad to a 12 kg armed hexacopter and a 150-minute fixed-wing. Add yours with one file |
-| **Airframes** | 13: quad (X, +, H), tri, hexa, octo, Y6, X8, VTOL quadplane, fixed-wing, helicopter |
+| **Drones** | 11 included, from a 260 g ducted whoop to a 12 kg armed hexacopter and a 150-minute fixed-wing. Add yours with one file |
+| **Airframes** | 15: quad (X, +, H), deadcat, tri, hexa, octo, Y6, X8, X12, VTOL quadplane, fixed-wing, helicopter |
+| **Looks** | 9 hull shapes (moulded shell, racing plate, open FPV frame, hex hull, ...), 4 arm styles, prop guards or ducts, 6 landing gears, 4 cameras, LED lights, 12 paint patterns, 5 finishes including chrome. Real carbon weave, clear-coat paint and spoked motors, all drawn from the file |
 | **Weapons and systems** | 6 weapons and 9 systems (radar, LiDAR, thermal, winch, smoke, ...). All fictional game modules |
 | **Controls** | Keyboard and mouse, gamepad, basic touch |
 | **Runs on** | Any modern browser with WebGL2. Static files, so any host works |
 | **Headless** | The rules run in plain Node with no browser, at several hundred times real time |
 
-- **Live demo:** `<dronesimulate.com>`
+- **Live demo:** [Play Drone Range](https://dronesimulate.com/range/)
 - **Built with:** TypeScript, React 19, three.js, React Three Fiber, zustand, Vite, Vitest
+- **Design drones visually:** [dronesimulate.com](https://dronesimulate.com), the full designer this simulator came from. Its drone files load here unchanged.
 
 ![Drone Range: the start screen, with the drone list, five environments, seven missions and the selected drone's stats](docs/img/picker.png)
 
@@ -44,7 +46,7 @@ Pick a drone, a place and a job. Thread rings between towers, shoot targets, net
 You need [Node.js](https://nodejs.org) 20 or newer.
 
 ```bash
-git clone https://github.com/YOUR-USER/drone-range.git
+git clone https://github.com/ChayaNine/drone-range.git
 cd drone-range
 npm install
 npm run dev
@@ -195,8 +197,8 @@ The headless example is short enough to read in a minute. It builds a `Game` fro
 ```text
 $ npm run example:headless
 Warden Hexa · Target Range · Proving Ground
-  ended:    complete after 88.4 s of game time (251 ms of CPU, 353x real time)
-  score:    2491  (2 stars)
+  ended:    complete after 88.3 s of game time (295 ms of CPU, 300x real time)
+  score:    2492  (2 stars)
   shooting: 76 hits / 225 shots, 20 destroyed
 ```
 
@@ -209,7 +211,7 @@ Ideas that would be welcome are at the bottom of [`docs/EXTENDING.md`](docs/EXTE
 ```text
 src/
   drones/       the bundled drone files (*.drone.json): drop one in and it appears
-  engine/       what a drone is: layouts, parts catalogue, performance model, 3D geometry
+  engine/       what a drone is: layouts, parts catalogue, every allowed option, performance model, 3D geometry and materials
   sim/          what happens when it flies
     game.ts       missions, weapons, systems, scoring (no rendering: runs headless)
     flight.ts     flight physics for multirotor, aeroplane, VTOL, helicopter
@@ -268,7 +270,7 @@ Pull requests are welcome, and the easiest one is a new drone file. Read [CONTRI
 
 ## License
 
-[MIT](LICENSE). Use it, change it, ship it.
+[GNU AGPL v3](LICENSE).
 
 ## Credits
 

@@ -54,8 +54,8 @@ A fully dressed one:
 | `width` | no | Metres. Defaults to `length`. For aeroplanes this is the **wingspan**. |
 | `weapons` | no | Up to **2**. Each is an id (`"kinetic"`) or `{ "id": "kinetic", "mount": "belly" }`. |
 | `systems` | no | Up to **2**. Same shape as weapons. |
-| `body` | no | Any of `shape`, `gear`, `tail`, `thrust`, `gpsMast`, `antennas`, `gimbal`. See [Values](#values). |
-| `livery` | no | Any of `primary`, `secondary`, `accent` (hex colours), `finish`, `pattern`. |
+| `body` | no | Any of `shape`, `arms`, `guards`, `gear`, `camera`, `leds`, `tail`, `thrust`, `gpsMast`, `antennas`, `gimbal`. See [Other choices](#other-choices). |
+| `livery` | no | Any of `primary`, `secondary`, `accent` (hex colours), `finish`, `pattern`, `props`. |
 | `avionics` | no | `hobby`, `pro` or `mil`. Better avionics tilt harder and aim more accurately, but weigh more. |
 | `frameMaterial` | no | `polymer`, `carbon`, `aluminium` or `ti_carbon`. |
 | `propMaterial` | no | `plastic` or `carbon`. |
@@ -106,10 +106,10 @@ A bare spec object (the part inside `"spec"`, with `"version": 3`) works too.
 | `envelope` | `length`, `width` in metres (see the table in [Airframes](#airframes)); `height` is optional. |
 | `ratios` | Proportions as fractions of the envelope (rotor size, body, arms, wings, tail). They shape the 3D model and the aerodynamics. |
 | `rotorDiameterOverride` | Metres. Use a published rotor diameter instead of the one derived from `ratios.rotor`. |
-| `body` | Hull shape, landing gear, tail, thrust direction, antennas, gimbal. |
+| `body` | Hull shape, arms, rotor guards, landing gear, camera, lights, tail, thrust direction, antennas. |
 | `internals` | `motorId`, `propBlades` (2 to 6), `propMaterial`, `frameMaterial`, `avionics`, and `battery` (`chemistry`, `cells`, `capacityMah`, `position` from -1 aft to 1 forward). |
 | `weapons`, `systems` | Lists of `{ id, mount }`. Up to 2 of each. |
-| `livery` | Colours, `finish` (`matte`, `satin`, `gloss`) and `pattern` (`solid`, `split`, `stripe`, `digital`, `hazard`). |
+| `livery` | Colours, `finish`, `pattern` and `props` (see [Other choices](#other-choices)). |
 | `publishedMassKg` | A published mass to show beside the model's own estimate. |
 | `notes` | Free text. |
 
@@ -135,6 +135,8 @@ A bare spec object (the part inside `"spec"`, with `"version": 3`) works too.
 | `vtol_quadplane` | VTOL quadplane | VTOL | Takes off like a quad, cruises like a plane. | W is WINGSPAN, L is fuselage length — not rotor tips |
 | `fixed_wing` | Fixed-wing | aeroplane | Fast and efficient. Needs speed to stay up. | W is WINGSPAN, L is fuselage length |
 | `heli` | Helicopter | helicopter | One big rotor: efficient hover, long reach. | L is nose to tail including the disc; W is main rotor diameter |
+| `deadcat` | Deadcat | multirotor | Front props swing out of the camera's view. The cinematic FPV frame. | rotor tip to rotor tip; front arms swept wide |
+| `x12` | X12 coaxial | multirotor | Coaxial pairs on six arms. The most lift and redundancy there is. | rotor tip to rotor tip; six arms, twelve rotors |
 <!-- /TABLE:layouts -->
 
 Size limits: `length` and `width` must each be between **0.08 m and 6 m**.
@@ -195,17 +197,28 @@ Recipes choose the motor for you. In a full spec, `internals.motorId` is one of 
 
 ### Other choices
 
-| Field | Choices |
-| --- | --- |
-| `body.shape` | `capsule`, `box`, `pod`, `tube`, `wedge` |
-| `body.gear` | `skids`, `legs`, `rails`, `none` |
-| `body.tail` | `conventional`, `t_tail`, `v_tail`, `none` (aeroplanes) |
-| `body.thrust` | `nose`, `pusher` (aeroplanes) |
-| `internals.frameMaterial` | `polymer`, `carbon`, `aluminium`, `ti_carbon` |
-| `internals.avionics` | `hobby`, `pro`, `mil` |
-| `internals.propMaterial` | `plastic`, `carbon` |
-| `internals.battery.chemistry` | `lipo` (high current), `liion` (long endurance), `solid`, `hydrogen` (hours of flight, heavy stack) |
-| mounts | `belly`, `nose`, `top`, `tail`, `left`, `right` (the last two are pylons) |
+Everything else a spec can choose. Fields marked optional can be left out of a file; older files without them load unchanged.
+
+<!-- TABLE:choices -->
+| Field | Choices | Notes |
+| --- | --- | --- |
+| `body.shape` | `capsule`, `box`, `pod`, `tube`, `wedge`, `shell`, `blade`, `hex`, `stack` | `blade`, `stack` are open FPV frames, multirotors only |
+| `body.arms` | `round`, `square`, `plate`, `folding` | Multirotors. Optional, default `round`. Plates are light and tough, folding arms carry hinge weight |
+| `body.guards` | `none`, `guards`, `ducts` | Multirotors. Optional, default `none`. Ducts: +12% static thrust, quieter, more drag at speed |
+| `body.gear` | `skids`, `legs`, `rails`, `none`, `floats`, `tripod` | Floats are heavy and draggy |
+| `body.camera` | `gimbal`, `fpv`, `dual`, `cinema` | Used when `body.gimbal` is true. Optional, default `gimbal`. `fpv` is multirotors only |
+| `body.leds` | `true`, `false` | Optional. Costs 4 W and some stealth |
+| `body.tail` | `conventional`, `t_tail`, `v_tail`, `none` | Aeroplanes |
+| `body.thrust` | `nose`, `pusher` | Aeroplanes |
+| `livery.finish` | `matte`, `satin`, `gloss`, `metallic`, `chrome` | Chrome returns little light to a LiDAR |
+| `livery.pattern` | `solid`, `split`, `stripe`, `digital`, `hazard`, `carbon`, `camo`, `chevron`, `racing`, `tiger`, `checker`, `fade` |  |
+| `livery.props` | `black`, `accent`, `white`, `clear` | Optional, default `black` |
+| `internals.frameMaterial` | `polymer`, `carbon`, `aluminium`, `ti_carbon` | Carbon frames show a woven carbon finish |
+| `internals.avionics` | `hobby`, `pro`, `mil` |  |
+| `internals.propMaterial` | `plastic`, `carbon` |  |
+| `internals.battery.chemistry` | `lipo`, `liion`, `solid`, `hydrogen` | `lipo` high current, `liion` long endurance, `hydrogen` hours of flight with a heavy stack |
+| mounts | `belly`, `nose`, `top`, `tail`, `left`, `right` | The last two are pylons |
+<!-- /TABLE:choices -->
 
 ## "Not flight-ready"
 

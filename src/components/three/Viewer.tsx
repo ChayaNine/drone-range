@@ -13,13 +13,16 @@ export function StudioLights({ intensity = 1 }: { intensity?: number }) {
   return (
     <>
       <ambientLight intensity={0.35 * intensity} />
-      <directionalLight position={[3, 5, 2]} intensity={1.6 * intensity} castShadow shadow-mapSize={[1024, 1024]} />
+      <directionalLight position={[3, 5, 2]} intensity={1.6 * intensity} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.0004} shadow-normalBias={0.02} />
       <directionalLight position={[-4, 2, -3]} intensity={0.5 * intensity} color="#9fc3ff" />
-      <Environment resolution={128} frames={1}>
-        <Lightformer form="rect" intensity={2.2} position={[0, 5, -2]} scale={[8, 3, 1]} />
-        <Lightformer form="rect" intensity={1.2} color="#ffd9c2" position={[-5, 1, 2]} rotation-y={Math.PI / 2} scale={[6, 2, 1]} />
-        <Lightformer form="rect" intensity={1.0} color="#b9d7ff" position={[5, 1, 1]} rotation-y={-Math.PI / 2} scale={[6, 2, 1]} />
-        <Lightformer form="ring" intensity={0.6} position={[0, -3, 0]} rotation-x={Math.PI / 2} scale={4} />
+      {/* A photo studio, rendered once into the environment map: big soft top box, warm and cool
+          strip lights either side, a rim light behind. It is what gloss, chrome and lenses reflect. */}
+      <Environment resolution={256} frames={1}>
+        <Lightformer form="rect" intensity={2.4} position={[0, 5, -1]} rotation-x={Math.PI / 2} scale={[7, 7, 1]} />
+        <Lightformer form="rect" intensity={1.3} color="#ffd9c2" position={[-5, 1.2, 2]} rotation-y={Math.PI / 2} scale={[6, 1.4, 1]} />
+        <Lightformer form="rect" intensity={1.1} color="#b9d7ff" position={[5, 1.2, 1]} rotation-y={-Math.PI / 2} scale={[6, 1.4, 1]} />
+        <Lightformer form="rect" intensity={1.6} position={[0, 1.5, -6]} scale={[10, 0.6, 1]} />
+        <Lightformer form="ring" intensity={0.5} position={[0, -3, 0]} rotation-x={Math.PI / 2} scale={4} />
       </Environment>
     </>
   )

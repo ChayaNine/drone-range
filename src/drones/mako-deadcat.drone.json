@@ -1,0 +1,23 @@
+{
+  "format": "drone-range/recipe/1",
+  "name": "Mako Deadcat",
+  "layout": "deadcat",
+  "length": 0.3,
+  "width": 0.32,
+  "propMaterial": "carbon",
+  "body": {
+    "shape": "blade",
+    "arms": "plate",
+    "gear": "none",
+    "camera": "fpv"
+  },
+  "livery": {
+    "primary": "#ff3d6e",
+    "secondary": "#151515",
+    "accent": "#ffe14d",
+    "finish": "gloss",
+    "pattern": "racing",
+    "props": "accent"
+  },
+  "notes": "Front arms swept wide to keep the props out of the camera. Built for Ring Run."
+}

@@ -51,6 +51,10 @@ export const LAYOUTS: Record<LayoutId, LayoutDef> = {
     envelope: 'W is WINGSPAN, L is fuselage length', blurb: 'Fast and efficient. Needs speed to stay up.' },
   heli: { label: 'Helicopter', kind: 'heli', angles: [], coax: 1,
     envelope: 'L is nose to tail including the disc; W is main rotor diameter', blurb: 'One big rotor: efficient hover, long reach.' },
+  deadcat: { label: 'Deadcat', kind: 'ring', angles: [62, 135, 225, 298], coax: 1,
+    envelope: 'rotor tip to rotor tip; front arms swept wide', blurb: 'Front props swing out of the camera\'s view. The cinematic FPV frame.' },
+  x12: { label: 'X12 coaxial', kind: 'ring', angles: [30, 90, 150, 210, 270, 330], coax: 2,
+    envelope: 'rotor tip to rotor tip; six arms, twelve rotors', blurb: 'Coaxial pairs on six arms. The most lift and redundancy there is.' },
 }
 
 export const LAYOUT_IDS = Object.keys(LAYOUTS) as LayoutId[]
@@ -136,5 +140,5 @@ export function className(id: LayoutId): string {
   if (k === 'wing_ring') return 'VTOL'
   if (k === 'heli') return 'Helicopter'
   const n = LAYOUTS[id].angles.length * LAYOUTS[id].coax
-  return n === 3 ? 'Tricopter' : n === 4 ? 'Quadcopter' : n === 6 ? 'Hexacopter' : n === 8 ? 'Octocopter' : 'Multirotor'
+  return n === 3 ? 'Tricopter' : n === 4 ? 'Quadcopter' : n === 6 ? 'Hexacopter' : n === 8 ? 'Octocopter' : n === 12 ? 'Dodecacopter' : 'Multirotor'
 }

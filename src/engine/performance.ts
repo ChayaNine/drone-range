@@ -15,6 +15,7 @@
  */
 import * as THREE from 'three'
 import type { DroneSpec, Rarity } from './types'
+import { bodyExtras } from './types'
 import { LAYOUTS, rotorCount, className } from './layouts'
 import {
   AVIONICS, CHEMISTRY, FRAME_MATERIALS, HYDROGEN, PROP_MATERIALS, motorById, weaponById, systemById,
@@ -129,11 +130,35 @@ function luminance(hex: string): number {
 
 /** Reflectivity at 905 nm. Paint colour is a reasonable proxy for near-IR albedo of ordinary coatings. */
 export function lidarReflectivity(spec: DroneSpec): number {
-  const Y = luminance(spec.livery.primary) * 0.7 + luminance(spec.livery.secondary) * 0.3
-  const finish = spec.livery.finish === 'gloss' ? 0.9 : spec.livery.finish === 'satin' ? 1.0 : 1.05
+  let Y = luminance(spec.livery.primary) * 0.7 + luminance(spec.livery.secondary) * 0.3
+  if (spec.livery.pattern === 'carbon') Y *= 0.25 // exposed weave is nearly black in the near infrared too
+  // Mirror-like paint sends the beam away from the sensor instead of back to it.
+  const finish = { gloss: 0.9, satin: 1.0, matte: 1.05, metallic: 0.92, chrome: 0.55 }[spec.livery.finish] ?? 1
   let rho = (0.04 + 0.78 * Y) * finish
   if (spec.systems.some(s => s.id === 'stealth')) rho *= 0.4
   return clamp(rho, 0.02, 0.92)
+}
+
+// ───────────────────────────── body options ─────────────────────────────
+
+/** Structure mass factor by hull. A bare FPV stack has no shell at all; a hex hull is heavy. */
+const SHAPE_MASS: Record<string, number> = { capsule: 1.0, box: 1.1, pod: 1.0, tube: 0.95, wedge: 1.05, shell: 1.02, blade: 0.82, hex: 1.12, stack: 0.72 }
+/** Frontal drag coefficient of the hull (times width x height). Older shapes keep their v3 value of 0.8. */
+const SHAPE_DRAG: Record<string, number> = { capsule: 0.8, box: 0.8, pod: 0.8, tube: 0.8, wedge: 0.8, shell: 0.68, blade: 0.55, hex: 0.95, stack: 1.1 }
+const GEAR_MASS: Record<string, number> = { none: 1.0, skids: 1.05, legs: 1.1, rails: 1.14, floats: 1.24, tripod: 1.08 }
+/** Arms: mass factor, frontal drag factor (v3 round tubes were 0.5) and crash durability. */
+const ARM: Record<string, { mass: number; drag: number; durability: number }> = {
+  round: { mass: 1.0, drag: 0.5, durability: 1.0 },
+  square: { mass: 1.06, drag: 0.62, durability: 1.05 },
+  plate: { mass: 0.86, drag: 0.36, durability: 1.12 },
+  folding: { mass: 1.18, drag: 0.55, durability: 0.9 },
+}
+/** Camera payloads. `ref` is min(length, width) in metres. */
+export const CAMERA: Record<string, { label: string; mass: (ref: number) => number; price: (ref: number) => number; powerW: number; drag: number }> = {
+  gimbal: { label: 'Gimbal camera', mass: r => 0.04 + 0.35 * Math.pow(r, 1.5), price: r => 120 + 900 * r, powerW: 3, drag: 1 },
+  fpv: { label: 'FPV camera', mass: r => 0.012 + 0.06 * Math.pow(r, 1.5), price: r => 35 + 120 * r, powerW: 1.5, drag: 0.35 },
+  dual: { label: 'Dual visual + thermal gimbal', mass: r => 0.07 + 0.5 * Math.pow(r, 1.5), price: r => 900 + 2600 * r, powerW: 6, drag: 1.3 },
+  cinema: { label: 'Cinema camera gimbal', mass: r => 0.3 + 1.6 * Math.pow(r, 1.5), price: r => 2500 + 6000 * r, powerW: 14, drag: 2.2 },
 }
 
 // ───────────────────────────── the model ─────────────────────────────
@@ -165,12 +190,14 @@ export function computePerformance(spec: DroneSpec): Performance {
   const items: MassItem[] = []
   const push = (label: string, kg: number, pos: THREE.Vector3, group: MassItem['group']) => { if (kg > 0) items.push({ label, kg, pos, group }) }
 
-  const shapeF = { capsule: 1.0, box: 1.1, pod: 1.0, tube: 0.95, wedge: 1.05 }[spec.body.shape]
-  const gearF = { none: 1.0, skids: 1.05, legs: 1.1, rails: 1.14 }[spec.body.gear]
+  const extras = bodyExtras(spec)
+  const shapeF = SHAPE_MASS[spec.body.shape] ?? 1
+  const gearF = GEAR_MASS[spec.body.gear] ?? 1
+  const armF = ARM[extras.arms].mass
   if (kind === 'ring') {
     const frame = 1.6 * Math.pow(L * W, 1.25) * mat.massFactor * shapeF * gearF
-    push('Body shell', frame * 0.55, lp.bodyCenter.clone(), 'structure')
-    push('Arms', frame * 0.45, lp.thrustCenter.clone(), 'structure')
+    push(spec.body.shape === 'stack' ? 'Frame plates and standoffs' : 'Body shell', frame * 0.55, lp.bodyCenter.clone(), 'structure')
+    push(extras.arms === 'folding' ? 'Folding arms and hinges' : 'Arms', frame * 0.45 * armF, lp.thrustCenter.clone(), 'structure')
   } else if (kind === 'heli') {
     const frame = (0.9 * Math.pow(L, 1.6) + 0.15 * W) * mat.massFactor * gearF
     push('Cabin and boom', frame, new THREE.Vector3(lp.bodyCenter.x - S.bodyL * 0.2, 0, 0), 'structure')
@@ -211,6 +238,13 @@ export function computePerformance(spec: DroneSpec): Performance {
     }
   }
 
+  // rotor guards and ducts
+  const nGuarded = kind === 'ring' || kind === 'wing_ring' ? lp.stations.length : 0
+  if (extras.guards !== 'none' && nGuarded) {
+    const each = extras.guards === 'ducts' ? Math.PI * D * (0.025 + 0.08 * D) : Math.PI * D * (0.012 + 0.03 * D)
+    push(extras.guards === 'ducts' ? 'Rotor ducts' : 'Prop guards', each * nGuarded * mat.massFactor, lp.thrustCenter.clone(), 'structure')
+  }
+
   // energy
   const battKg = batteryMassKg(spec)
   push(`${chem.label} ${spec.internals.battery.cells}S ${spec.internals.battery.capacityMah} mAh`, battKg, lp.batteryCenter.clone(), 'energy')
@@ -218,7 +252,9 @@ export function computePerformance(spec: DroneSpec): Performance {
   // avionics, camera, extras
   push(av.label, av.massKg, lp.bodyCenter.clone(), 'avionics')
   const usesNose = [...spec.weapons, ...spec.systems].some(m => m.mount === 'nose')
-  if (spec.body.gimbal && !usesNose) push('Gimbal camera', 0.04 + 0.35 * Math.pow(ref, 1.5), lp.hardpoints.nose.clone(), 'avionics')
+  const cam = CAMERA[extras.camera]
+  if (spec.body.gimbal && !usesNose) push(cam.label, cam.mass(ref), lp.hardpoints.nose.clone(), 'avionics')
+  if (extras.leds) push('LED lighting', 0.01 + 0.012 * ref, lp.bodyCenter.clone(), 'avionics')
   if (spec.body.gpsMast) push('GPS mast', 0.02 + 0.02 * ref, new THREE.Vector3(lp.bodyCenter.x - S.bodyL * 0.3, 0, S.bodyH), 'avionics')
   if (spec.body.antennas) push('Antennas', 0.008 * spec.body.antennas, new THREE.Vector3(lp.bodyCenter.x - S.bodyL * 0.4, 0, 0), 'avionics')
 
@@ -264,8 +300,12 @@ export function computePerformance(spec: DroneSpec): Performance {
     limitedBy = pm.limitedBy
     rpmMax = pm.n * 60
     pElecMaxPerRotor = pm.Pelec
+    // A duct straightens the wake and recovers tip losses: more static thrust per watt. Open hoop
+    // guards only block a little of the disc.
+    const guardT = nGuarded ? (extras.guards === 'ducts' ? 1.12 : extras.guards === 'guards' ? 0.98 : 1) : 1
+    perRotorN *= guardT
     if (kind === 'wing') totalN = pm.T
-    else totalN = pm.T * nLiftStations * (lay.coax === 2 ? 1.6 : 1)
+    else totalN = pm.T * guardT * nLiftStations * (lay.coax === 2 ? 1.6 : 1)
   }
   // voltage window
   const s = spec.internals.battery.cells
@@ -275,19 +315,23 @@ export function computePerformance(spec: DroneSpec): Performance {
 
   // ── drag areas ──
   const moduleDrag = [...spec.weapons, ...spec.systems].reduce((a, m) => a + ((weaponById(m.id) ?? systemById(m.id))?.dragM2 ?? 0), 0)
-  const gimbalDrag = spec.body.gimbal ? S.gimbalW * S.gimbalH : 0
-  const gearDrag = spec.body.gear === 'none' ? 0 : S.bodyL * 0.02 + (spec.body.gear === 'skids' ? 0 : S.gearH * S.bodyW * 0.2)
-  const bodyFront = S.bodyW * S.bodyH * 0.8
-  const armFront = kind === 'ring' ? lp.stations.reduce((a, st) => a + Math.hypot(st.x, st.y) * S.armRoot * 2 * 0.5, 0) : 0
+  const gimbalDrag = spec.body.gimbal ? S.gimbalW * S.gimbalH * cam.drag : 0
+  const gearDrag = spec.body.gear === 'none' ? 0
+    : spec.body.gear === 'floats' ? S.bodyL * 0.02 + S.bodyL * S.bodyW * 0.25
+    : S.bodyL * 0.02 + (spec.body.gear === 'skids' ? 0 : S.gearH * S.bodyW * 0.2)
+  const bodyFront = S.bodyW * S.bodyH * (SHAPE_DRAG[spec.body.shape] ?? 0.8)
+  const armFront = kind === 'ring' ? lp.stations.reduce((a, st) => a + Math.hypot(st.x, st.y) * S.armRoot * 2 * ARM[extras.arms].drag, 0) : 0
+  // A duct is a ring of skin seen edge-on at low speed and face-on once the drone tilts into speed.
+  const guardDrag = !nGuarded ? 0 : extras.guards === 'ducts' ? nGuarded * D * D * 0.22 : extras.guards === 'guards' ? nGuarded * D * 0.012 : 0
   const motorFront = nLift * 2 * S.motorR * S.motorH
-  const Afront = bodyFront + armFront + motorFront + moduleDrag + gimbalDrag + gearDrag
+  const Afront = bodyFront + armFront + motorFront + moduleDrag + gimbalDrag + gearDrag + guardDrag
   const Atop = kind === 'ring' ? L * W * 0.35 : S.bodyL * S.bodyW
 
   // ── speed, power, endurance ──
   const usableWh = wh * (spec.internals.battery.chemistry === 'hydrogen' ? 0.95 : 0.85)
   const payloadW = [...spec.weapons].reduce((a, m) => a + (weaponById(m.id)?.powerW ?? 0) * 0.3, 0)
     + [...spec.systems].reduce((a, m) => a + (systemById(m.id)?.powerW ?? 0), 0)
-  const auxW = av.powerW + payloadW + (spec.body.gimbal ? 3 : 0)
+  const auxW = av.powerW + payloadW + (spec.body.gimbal ? cam.powerW : 0) + (extras.leds ? 4 : 0)
   const peakPayloadW = [...spec.weapons].reduce((a, m) => a + (weaponById(m.id)?.powerW ?? 0), 0)
     + [...spec.systems].reduce((a, m) => a + (systemById(m.id)?.powerW ?? 0), 0)
 
@@ -406,17 +450,20 @@ export function computePerformance(spec: DroneSpec): Performance {
   // ── noise ──
   const tip = kind === 'heli' ? 180 : Math.PI * D * ((hover?.rpm ?? rpmMax * 0.6) / 60)
   const Pnoise = hover?.powerW ?? (cruise * weight) / 8
-  const noiseDb = clamp(45 + 10 * Math.log10(Math.max(Pnoise, 1)) + 25 * Math.log10(Math.max(tip, 20) / 150), 35, 115)
+  const ductQuiet = nGuarded && extras.guards === 'ducts' ? -3 : 0
+  const noiseDb = clamp(45 + 10 * Math.log10(Math.max(Pnoise, 1)) + 25 * Math.log10(Math.max(tip, 20) / 150) + ductQuiet, 35, 115)
 
   // ── signatures ──
   const stealth = spec.systems.some(x => x.id === 'stealth')
   const metal = spec.weapons.length * 0.012 + spec.systems.filter(x => x.id !== 'stealth').length * 0.006
   const rcsM2 = ((Afront + Atop * 0.4) * mat.rcs + metal) * (stealth ? 0.3 : 1)
   const rho905 = lidarReflectivity(spec)
-  const visualM2 = Afront + Atop * 0.5
+  // Lights make a drone easy to see; that is the point of them.
+  const visualM2 = (Afront + Atop * 0.5) * (extras.leds ? 3 : 1)
 
   // ── durability ──
-  const durabilityHp = Math.round(clamp(100 * mat.durability * (1 + 0.35 * Math.log10(massKg / 0.5 + 1)), 30, 260))
+  const guardHp = nGuarded ? (extras.guards === 'ducts' ? 1.25 : extras.guards === 'guards' ? 1.15 : 1) : 1
+  const durabilityHp = Math.round(clamp(100 * mat.durability * ARM[extras.arms].durability * guardHp * (1 + 0.35 * Math.log10(massKg / 0.5 + 1)), 30, 260))
 
   // ── price ──
   const price: PriceItem[] = []
@@ -429,7 +476,10 @@ export function computePerformance(spec: DroneSpec): Performance {
   P(`${nMotors}× ESC`, nMotors * (8 + 0.03 * motor.maxPowerW))
   P(`Battery ${fmt(wh, 0)} Wh`, wh * chem.usdPerWh + 10 + (spec.internals.battery.chemistry === 'hydrogen' ? HYDROGEN.stackUsd : 0))
   P(av.label, av.priceUsd)
-  if (spec.body.gimbal && !usesNose) P('Gimbal camera', 120 + 900 * ref)
+  if (spec.body.gimbal && !usesNose) P(cam.label, cam.price(ref))
+  if (extras.guards !== 'none' && nGuarded) P(extras.guards === 'ducts' ? 'Rotor ducts' : 'Prop guards', nGuarded * (extras.guards === 'ducts' ? 18 + 160 * D : 6 + 60 * D))
+  if (extras.leds) P('LED lighting kit', 25 + 60 * ref)
+  if (extras.arms === 'folding' && kind === 'ring') P('Folding arm hinges', lp.stations.length * (6 + 40 * ref))
   for (const m of [...spec.weapons, ...spec.systems]) {
     if (m.id === 'stealth') { P('RAM stealth skin', stealthSkin(L, W).priceUsd); continue }
     if (m.id === 'parachute') { P('PR-2 Recovery Chute', chuteFor(massKg).priceUsd); continue }
@@ -450,7 +500,7 @@ export function computePerformance(spec: DroneSpec): Performance {
     agility: kind === 'wing' ? clamp(agilityScore * 0.7, 0, 100) : agilityScore,
     accuracy: acc,
     payload: clamp((100 * Math.log10(1 + Math.max(payloadMarginKg, 0))) / Math.log10(21), 0, 100),
-    stealth: 0.5 * radarScore + 0.3 * lidarScore + 0.2 * acousticScore,
+    stealth: clamp(0.5 * radarScore + 0.3 * lidarScore + 0.2 * acousticScore - (extras.leds ? 12 : 0), 0, 100),
     durability: clamp(durabilityHp / 2, 0, 100),
     range: clamp((100 * Math.log10(1 + Math.min(rangeKm / 2, linkKm))) / Math.log10(101), 0, 100),
   }

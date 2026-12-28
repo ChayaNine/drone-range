@@ -1,10 +1,10 @@
 {
   "name": "drone-range",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "type": "module",
   "description": "An open-source drone flight and combat simulator for the browser. Real-ish physics, weapons, sensors, five environments, seven missions. Add a drone with one JSON file.",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "keywords": [
     "drone",
     "simulator",

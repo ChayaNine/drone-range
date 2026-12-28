@@ -11,6 +11,7 @@
  * Everything is validated with messages that say what to fix. Nothing here touches the DOM.
  */
 import type { AvionicsTier, Chemistry, DroneSpec, FrameMaterial, LayoutId, Livery, Mount, PropMaterial } from '../engine/types'
+import { BODY_SHAPES, GEAR_STYLES, TAIL_STYLES, ARM_STYLES, GUARD_STYLES, CAMERA_STYLES, FINISHES, PATTERNS, PROP_COLOURS } from '../engine/options'
 import { LAYOUTS } from '../engine/layouts'
 import { AVIONICS, CHEMISTRY, FRAME_MATERIALS, MOTORS, PROP_MATERIALS, SYSTEMS, WEAPONS, systemById, weaponById, type ModuleDef } from '../engine/parts'
 import { defaultSpec } from '../engine/shape'
@@ -135,11 +136,22 @@ export function validateSpec(raw: unknown): LoadedDrone {
   }
   if (o.imported !== undefined) warnings.push('This drone used an imported 3D mesh. Meshes are not part of the file, so it is drawn with its generic airframe instead.')
 
-  for (const [k, v] of Object.entries(spec.ratios)) if (!num(v)) problems.push(`ratios.${k} must be a number.`)
+  // Proportions are fractions of the envelope; anything far outside 0..2 is a broken or hostile file.
+  for (const [k, v] of Object.entries(spec.ratios)) if (!num(v) || v < 0 || v > 2) problems.push(`ratios.${k} must be a number from 0 to 2.`)
   const b = spec.body
-  if (!oneOf(['capsule', 'box', 'pod', 'tube', 'wedge'], b.shape)) problems.push(`body.shape "${String(b.shape)}" must be one of: capsule, box, pod, tube, wedge.`)
-  if (!oneOf(['skids', 'legs', 'rails', 'none'], b.gear)) problems.push(`body.gear "${String(b.gear)}" must be one of: skids, legs, rails, none.`)
-  if (!oneOf(['conventional', 't_tail', 'v_tail', 'none'], b.tail)) problems.push(`body.tail "${String(b.tail)}" must be one of: conventional, t_tail, v_tail, none.`)
+  const enumOf = (field: string, allowed: readonly string[], v: unknown, optional = false) => {
+    if (optional && v === undefined) return
+    if (!oneOf(allowed, v)) problems.push(`${field} "${String(v)}" must be one of: ${list(allowed)}.`)
+  }
+  enumOf('body.shape', BODY_SHAPES, b.shape)
+  enumOf('body.gear', GEAR_STYLES, b.gear)
+  enumOf('body.tail', TAIL_STYLES, b.tail)
+  enumOf('body.arms', ARM_STYLES, b.arms, true)
+  enumOf('body.guards', GUARD_STYLES, b.guards, true)
+  enumOf('body.camera', CAMERA_STYLES, b.camera, true)
+  if (b.leds !== undefined && typeof b.leds !== 'boolean') problems.push('body.leds must be true or false.')
+  if (typeof b.gimbal !== 'boolean' || typeof b.gpsMast !== 'boolean') problems.push('body.gimbal and body.gpsMast must be true or false.')
+  if (!num(b.antennas) || b.antennas < 0 || b.antennas > 4) problems.push('body.antennas must be a number from 0 to 4.')
   if (!oneOf(['nose', 'pusher'], b.thrust)) problems.push(`body.thrust "${String(b.thrust)}" must be nose or pusher.`)
   const i = spec.internals
   if (!oneOf(MOTORS.map(m => m.id), i.motorId)) problems.push(`internals.motorId "${String(i.motorId)}" is not a motor. Choose one of: ${list(MOTORS.map(m => m.id))}.`)
@@ -153,8 +165,9 @@ export function validateSpec(raw: unknown): LoadedDrone {
   if (!num(bat.capacityMah) || bat.capacityMah < 50 || bat.capacityMah > 200000) problems.push('internals.battery.capacityMah must be a number from 50 to 200000.')
   if (!num(bat.position) || bat.position < -1 || bat.position > 1) problems.push('internals.battery.position must be a number from -1 (aft) to 1 (forward).')
   for (const k of ['primary', 'secondary', 'accent'] as const) if (typeof spec.livery[k] !== 'string' || !HEX.test(spec.livery[k])) problems.push(`livery.${k} must be a hex colour like "#ff6a2b".`)
-  if (!oneOf(['matte', 'satin', 'gloss'], spec.livery.finish)) problems.push('livery.finish must be matte, satin or gloss.')
-  if (!oneOf(['solid', 'split', 'stripe', 'digital', 'hazard'], spec.livery.pattern)) problems.push('livery.pattern must be solid, split, stripe, digital or hazard.')
+  enumOf('livery.finish', FINISHES, spec.livery.finish)
+  enumOf('livery.pattern', PATTERNS, spec.livery.pattern)
+  enumOf('livery.props', PROP_COLOURS, spec.livery.props, true)
   checkLoadout(spec.weapons, 'weapons', problems)
   checkLoadout(spec.systems, 'systems', problems)
   if (!problems.length) {
